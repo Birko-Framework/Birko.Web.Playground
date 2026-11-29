@@ -754,6 +754,38 @@ for (const theme of ['light', 'dark']) {
     k.stacked && k.cols === 3 && k.widest <= k.vw && k.pageScroll <= 0);
 }
 
+// ── 9. The touch-target token means 44px under the shipped reset (Birko TASK-601) ─────────────────────────
+// tokens.css documented --b-control-min-height-lg as "44px — touch targets", but reset.css sets a 14px root, so
+// 2.75rem computed 38.5px in every app that adopts both. It is max(2.75rem, 44px) now: 44px at a 14px or 16px root,
+// more when the root grows. -sm and the default stay plain rem (24.5px / 33.25px here), so no dense grid or form
+// moves; their comments now say those numbers. A size="lg" input and stepper reach 44px on a desktop pointer too.
+await emulatePointer('fine');
+const tok = await page.evaluate(async () => {
+  const probe = document.createElement('div');
+  document.body.appendChild(probe);
+  const px = (n) => { probe.style.height = `var(${n})`; return parseFloat(getComputedStyle(probe).height); };
+  const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const out = { root, sm: px('--b-control-min-height-sm'), md: px('--b-control-min-height'), lg: px('--b-control-min-height-lg') };
+  // A user who enlarges the root: the floor must not cap it.
+  document.documentElement.style.fontSize = '20px';
+  out.lgAt20 = px('--b-control-min-height-lg');
+  document.documentElement.style.fontSize = '';
+  const host = document.createElement('div');
+  host.innerHTML = '<b-input size="lg"></b-input><b-qty-stepper size="lg"></b-qty-stepper>';
+  document.body.appendChild(host);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  out.inputLg = host.querySelector('b-input').shadowRoot.querySelector('input').getBoundingClientRect().height;
+  out.stepperLg = host.querySelector('b-qty-stepper').getBoundingClientRect().height;
+  host.remove();
+  probe.remove();
+  return out;
+});
+check(`--b-control-min-height-lg is 44px under the shipped ${tok.root}px root (${tok.lg}px; it was 38.5)`, tok.root === 14 && tok.lg === 44);
+check(`...and still grows with the root (${tok.lgAt20}px at a 20px root)`, tok.lgAt20 === 55);
+check(`-sm and the default do not move (${tok.sm}px / ${tok.md}px)`, tok.sm === 24.5 && tok.md === 33.25);
+check(`size="lg" b-input and b-qty-stepper reach 44px on a fine pointer (${tok.inputLg} / ${tok.stepperLg})`,
+  tok.inputLg >= 44 && tok.stepperLg >= 44);
+
 check(`no page errors during the run (${pageErrors.length})`, pageErrors.length === 0);
 if (pageErrors.length) for (const e of pageErrors) console.log(`  PAGEERROR: ${e}`);
 

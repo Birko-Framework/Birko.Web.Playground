@@ -185,7 +185,13 @@ void (async () => {
     {
       const realFetch = window.fetch;
       let fetches = 0;
-      window.fetch = (async () => { fetches++; return new Response('{}', { status: 200 }); }) as typeof fetch;
+      // Only this suite's host is answered: other suites run beside this one and fetch for real (TASK-750's rule).
+      window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!url.startsWith('https://smoke.test')) return realFetch(input, init);
+        fetches++;
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch;
       try {
         const queued: string[] = [];
         const api = new ApiClient({

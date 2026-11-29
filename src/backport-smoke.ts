@@ -2938,6 +2938,42 @@ void (async () => {
         kb.remove();
       }
 
+      // Birko TASK-954: every keyboard step writes its announcement to the live region at once. Read synchronously after
+      // each key: pick-up and drop set a field that no render read, so the region stayed empty or stale.
+      {
+        const { kb } = await mk({ columns: [{ id: 'todo', label: 'To do' }, { id: 'done', label: 'Done' }],
+          cards: [{ id: 'a', columnId: 'todo', title: 'A', order: 0 }, { id: 'b', columnId: 'todo', title: 'B', order: 1 }] });
+        key(kb, 'a', ' ');
+        check(`TASK-954: Space (pick up) is said at once ("${live(kb)}")`, /^Picked up card: A\./.test(live(kb)));
+        key(kb, 'a', 'ArrowDown');
+        check(`TASK-954: ↓ is said at once ("${live(kb)}")`, live(kb) === 'Column: To do, position: 2');
+        key(kb, 'a', 'ArrowRight');
+        check(`TASK-954: → is said at once ("${live(kb)}")`, /^Column: Done, position: \d$/.test(live(kb)));
+        key(kb, 'a', 'Enter');
+        check(`TASK-954: Enter (drop) is said at once ("${live(kb)}", a in ${colOf(kb, 'a')})`, live(kb) === 'Card dropped.' && colOf(kb, 'a') === 'done');
+        await settle();
+        check(`TASK-954: ...and still said after the render ("${live(kb)}")`, live(kb) === 'Card dropped.');
+        key(kb, 'b', ' ');
+        key(kb, 'b', 'Escape');
+        check(`TASK-954: Escape (cancel) is said ("${live(kb)}")`, live(kb) === 'Drag cancelled.');
+        // Through bwc.kanban.* / label-*: an explicit label wins, as for every other string of the board.
+        kb.setAttribute('label-picked-up', 'Zdvihnutá: {card}.');
+        kb.setAttribute('label-in-column', '{column}, pozícia {position}');
+        kb.setAttribute('label-dropped', 'Položená.');
+        kb.setAttribute('label-cancelled', 'Zrušené.');
+        await settle();
+        key(kb, 'b', ' ');
+        const pick = live(kb);
+        key(kb, 'b', 'ArrowRight');   // B is alone in To do by now, so ↑/↓ have nowhere to go
+        const step = live(kb);
+        key(kb, 'b', 'Escape');
+        const cancel = live(kb);
+        key(kb, 'b', ' '); key(kb, 'b', 'ArrowRight'); key(kb, 'b', 'Enter');
+        check(`TASK-954: the four texts are labels, not fixed English ("${pick}" / "${step}" / "${cancel}" / "${live(kb)}")`,
+          pick === 'Zdvihnutá: B.' && step === 'Done, pozícia 1' && cancel === 'Zrušené.' && live(kb) === 'Položená.');
+        kb.remove();
+      }
+
       // Birko TASK-948 (FEATURE-022 D5 sections, D13, D14): lanes inside a column.
       {
         type Card = { id: string; columnId: string; laneId?: string };

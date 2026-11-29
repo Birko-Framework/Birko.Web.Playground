@@ -28,15 +28,31 @@ const src = resolveBirkoWeb();
 const dir = mkdtempSync(join(tmpdir(), 'birko-leave-guard-'));
 writeFileSync(join(dir, 'page.ts'), `
 import 'birko-web-components';
+import { define } from 'birko-web-core';
 import { Router, FormBaseline, guardUnsavedChanges } from 'birko-web-core/router';
 import { confirmDiscard } from 'birko-web-components/dialogs';
+import { BMobileAppShell } from 'birko-web-shell';
+
+// The bottom nav of the Reps report: its highlight must stay on the form's tab after a refused tap.
+class TestShell extends BMobileAppShell {
+  protected get brandName() { return 'T'; }
+  protected get surfaces() {
+    return [{ id: 'form', route: '/form', label: 'Form' }, { id: 'other', route: '/other', label: 'Other' },
+      { id: 'third', route: '/third', label: 'Third' }];
+  }
+  protected getUserName() { return ''; }
+  protected t(key: string) { return key; }
+  protected onSignOut() {}
+}
+define('t-shell', TestShell);
 
 let dispose: (() => void) | null = null;
 let formRenders = 0;
 const formPage = (): HTMLElement => {
   formRenders++;
   const el = document.createElement('div');
-  el.innerHTML = '<input id="name"><button id="save">Save</button><a id="to-other" href="#/other">other</a>';
+  el.innerHTML = '<input id="name"><button id="save">Save</button><a id="to-other" href="#/other">other</a>'
+    + '<a id="to-third" href="#/third">third</a>';
   const input = el.querySelector('input') as HTMLInputElement;
   const read = () => ({ name: input.value });
   const baseline = new FormBaseline(read());
@@ -52,7 +68,15 @@ const otherPage = (): HTMLElement => {
   el.innerHTML = '<p id="other-page">Other</p><a id="to-form" href="#/form">form</a>';
   return el;
 };
-const router = new Router([{ path: '/form', component: formPage }, { path: '/other', component: otherPage }], '#outlet');
+const thirdPage = (): HTMLElement => {
+  dispose?.();
+  dispose = null;
+  const el = document.createElement('div');
+  el.innerHTML = '<p id="third-page">Third</p>';
+  return el;
+};
+const router = new Router([{ path: '/form', component: formPage }, { path: '/other', component: otherPage },
+  { path: '/third', component: thirdPage }], '#outlet');
 (window as any).formRenders = () => formRenders;
 (window as any).nav = (p: string) => router.navigate(p);
 router.resolve();
@@ -65,7 +89,7 @@ await build({
 });
 const js = readFileSync(jsOut, 'utf8');
 const html = `<!doctype html><html><head><meta charset="utf-8"><title>t</title></head><body>
-<div id="outlet"></div><script type="module" src="/page.js"></script></body></html>`;
+<t-shell><div id="outlet"></div></t-shell><script type="module" src="/page.js"></script></body></html>`;
 const server = http.createServer((req, res) => {
   if (req.url === '/page.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(js); return; }
   if (req.url === '/' || req.url?.startsWith('/?')) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return; }
@@ -159,6 +183,79 @@ for (const [name, act] of [
   await discard(page).click();
   await settle(page);
   check('navigate() + Discard: leaves', (await hash(page)) === '#/other');
+  await page.close();
+}
+
+// 4b. Reps' phone pass (TASK-151): no dead back press after a refusal, and the bottom nav keeps the form's tab lit.
+const press = (loc) => loc.click({ timeout: 3000 }).catch(() => {});   // a red run reports every row instead of stopping
+const navItem = (page, id) => page.locator(`t-shell .mobile-navitem[data-surface="${id}"]`);
+const lit = (page) => page.evaluate(() => [...document.querySelector('t-shell').shadowRoot
+  .querySelectorAll('.mobile-navitem.active')].map((a) => a.dataset.surface).join(','));
+{
+  // other -> form, type, refuse a link to third: the next back press asks, and Discard lands on other.
+  const page = await open(true);
+  await page.locator('#name').fill('Press');
+  await page.locator('#to-third').click();
+  check('refused link: asks', await dialogShown(page));
+  await press(keep(page));
+  await settle(page);
+  check(`refused link: still on the form (${await hash(page)})`, (await hash(page)) === '#/form');
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {});
+  check('after a refused link, the next back press asks (not a dead press)', await dialogShown(page));
+  await press(discard(page));
+  await settle(page);
+  check(`…and Discard lands on the page before the form (${await hash(page)})`,
+    (await hash(page)) === '#/other' && await page.locator('#other-page').isVisible());
+  await page.close();
+}
+{
+  // other -> form, type, refuse back twice: each press asks; Discard then lands on other, and forward returns.
+  const page = await open(true);
+  await page.locator('#name').fill('Pull');
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {});
+  check('back: asks', await dialogShown(page));
+  await press(keep(page));
+  await settle(page);
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {});
+  check('after a refused back, the next back press asks again (not a dead press)', await dialogShown(page));
+  await press(discard(page));
+  await settle(page);
+  check(`…and Discard lands on other (${await hash(page)})`, (await hash(page)) === '#/other');
+  await page.goForward({ waitUntil: 'commit' }).catch(() => {});
+  await settle(page);
+  check(`forward then returns to the form (${await hash(page)})`, (await hash(page)) === '#/form');
+  await page.close();
+}
+{
+  // The shell's bottom nav: a refused tap keeps the form's tab lit, a confirmed one moves it.
+  const page = await open();
+  await settle(page);
+  check(`the form's tab is lit (${await lit(page)})`, (await lit(page)) === 'form');
+  await page.locator('#name').fill('Row');
+  await navItem(page, 'third').click();
+  check('dirty + bottom-nav tap: asks', await dialogShown(page));
+  await press(keep(page));
+  await settle(page);
+  check(`refused tap: the form's tab is still lit (${await lit(page)})`, (await lit(page)) === 'form');
+  await navItem(page, 'third').click();
+  await dialogShown(page);
+  await press(discard(page));
+  await page.locator('#third-page').waitFor({ timeout: 3000 }).catch(() => {});
+  check(`confirmed tap: the third tab is lit (${await lit(page)})`, (await lit(page)) === 'third');
+  await page.close();
+}
+{
+  // A refused navigate() is asked before anything changes: no history entry is added.
+  const page = await open();
+  await page.locator('#name').fill('Curl');
+  const before = await page.evaluate(() => history.length);
+  await page.evaluate(() => window.nav('/third'));
+  await dialogShown(page);
+  await press(keep(page));
+  await settle(page);
+  const after = await page.evaluate(() => history.length);
+  check(`refused navigate(): no history entry added (${before} -> ${after}), still on the form`,
+    after === before && (await hash(page)) === '#/form');
   await page.close();
 }
 

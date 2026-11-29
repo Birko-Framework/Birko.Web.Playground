@@ -258,6 +258,33 @@ try {
   await page.keyboard.press('ArrowUp');
   check(`…and the arrow keys carry on from it (${await focusedAfterUndo()})`, (await focusedAfterUndo()) === 'tr[data-id=a]');
 
+  // ── TASK-974: the toast's × closes it while it holds keyboard focus: focus goes to the table, not <body> ──
+  await page.evaluate(() => document.querySelectorAll('b-toast-item').forEach((t) => t.remove()));
+  await page.evaluate(() => document.querySelector('ud-kb-rows-page').deleteRow('a'));
+  for (let i = 0; i < 50 && (await rowsPageText()).includes('Alpha'); i++) await new Promise((r) => setTimeout(r, 50));
+  check('rows page: a second keyboard delete moved focus to Undo', await focusedIsAction());
+  await page.keyboard.press('Tab');
+  const onClose = () => page.evaluate(() => {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el?.classList.contains('close') === true && el.getRootNode().host?.localName === 'b-toast-item';
+  });
+  check("precondition: Tab moves from Undo to the toast's ×", await onClose());
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 20 && ['body', 'button'].includes(await focusedAfterUndo()); i++) await new Promise((r) => setTimeout(r, 50));
+  const afterClose = await focusedAfterUndo();
+  check(`after × by keyboard, focus is on a table row, not <body> (${afterClose})`, afterClose.startsWith('tr[data-id='));
+  check('…and the deleted row stays deleted', !(await rowsPageText()).includes('Alpha'));
+  // A pointer click on × leaves focus where the browser puts it: the hand-off is for keyboard focus only.
+  await page.evaluate(() => document.querySelector('ud-kb-rows-page').deleteRow('b'));
+  for (let i = 0; i < 50 && (await rowsPageText()).includes('Bravo'); i++) await new Promise((r) => setTimeout(r, 50));
+  const closeBtn = await page.evaluateHandle(() => [...document.querySelectorAll('b-toast-item')].at(-1).shadowRoot.querySelector('.close'));
+  await closeBtn.click();
+  await new Promise((r) => setTimeout(r, 300));
+  const afterPointer = await focusedAfterUndo();
+  // Where the browser leaves it, not handed off: neither a row nor the page (the hand-off's two targets).
+  check(`a pointer click on × does not move focus (${afterPointer})`, afterPointer === 'body');
+
   // ── b-tag-input keeps focus across a commit (TASK-729) ──
   // Each commit re-renders, and the positional morph puts the new chip where the input was, replacing the focused
   // element: after "type, Enter" focus was on <body>, so the second value typed went nowhere.

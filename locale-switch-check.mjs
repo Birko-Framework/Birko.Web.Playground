@@ -345,6 +345,40 @@ await crudSwitch('en', 'Device');
 const c2 = await crud();
 check(`Shell page back in English (${JSON.stringify(c2)})`, c2.h1 === 'Device' && c2.title === 'New Device' && c2.open);
 
+// ── Birko TASK-782: the default placeholders of b-select (searchable), b-multi-select and b-inline-edit were hard-coded
+// English ("Select...", "Click to edit") with no key, so they stayed English in every locale. They come from
+// bwc.select / bwc.multiSelect / bwc.inlineEdit.placeholder now; an explicit placeholder attribute still wins. ──
+await page.evaluate(() => {
+  document.getElementById('ph-host')?.remove();
+  const h = document.createElement('div');
+  h.id = 'ph-host';
+  h.innerHTML = '<b-select id="ph-s" searchable></b-select><b-select id="ph-sx" searchable placeholder="Mine"></b-select>'
+    + '<b-multi-select id="ph-m"></b-multi-select><b-multi-select id="ph-mx" placeholder="Mine"></b-multi-select>'
+    + '<b-inline-edit id="ph-i"></b-inline-edit><b-inline-edit id="ph-ix" placeholder="Mine"></b-inline-edit>';
+  document.body.prepend(h);
+});
+const placeholders = () => page.evaluate(() => Object.fromEntries(['s', 'sx', 'm', 'mx', 'i', 'ix'].map((id) => {
+  const sr = document.getElementById(`ph-${id}`).shadowRoot;
+  const text = sr.querySelector('.placeholder')?.textContent || sr.querySelector('input')?.placeholder || sr.textContent;
+  return [id, text.trim().replace(/\s+/g, ' ')];
+})));
+const phSwitch = async (locale, word) => {
+  await page.evaluate((locale) => document.querySelector('#pg-ribbon')
+    .dispatchEvent(new CustomEvent('item-click', { detail: { itemId: `locale:${locale}` } })), locale);
+  for (let i = 0; i < 40 && (await placeholders()).s !== word; i++) await new Promise((r) => setTimeout(r, 50));
+};
+const p0 = await placeholders();
+check(`placeholders start in English (${JSON.stringify(p0)})`, p0.s === 'Select...' && p0.m === 'Select...' && p0.i === 'Click to edit');
+await phSwitch('sk', 'Vyberte...');
+const p1 = await placeholders();
+check(`default placeholders switch to Slovak (${p1.s} / ${p1.m} / ${p1.i})`,
+  p1.s === 'Vyberte...' && p1.m === 'Vyberte...' && p1.i === 'Kliknutím upravíte');
+check(`an explicit placeholder attribute stays as given (${p1.sx} / ${p1.mx} / ${p1.ix})`,
+  p1.sx === 'Mine' && p1.mx === 'Mine' && p1.ix === 'Mine');
+await phSwitch('en', 'Select...');
+const p2 = await placeholders();
+check(`placeholders back in English (${JSON.stringify(p2)})`, p2.s === 'Select...' && p2.m === 'Select...' && p2.i === 'Click to edit');
+
 await browser.close();
 server.close();
 if (pageErrors.length) { console.log(`page errors:\n  ${pageErrors.join('\n  ')}`); }

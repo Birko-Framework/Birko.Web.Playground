@@ -6,7 +6,7 @@
 // only caller: `theme-roundtrip-check.mjs` bundles a throwaway consumer against the same sources, and
 // two copies of "which Birko\Web am I testing?" is how they come to disagree.
 import * as esbuild from 'esbuild';
-import { existsSync, mkdirSync, copyFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveBirkoWeb, birkoAliases } from './birko-src.mjs';
@@ -78,14 +78,27 @@ const swOptions = {
 };
 
 copyCss();
-// The header Locale switch calls getI18n().setLocale(), which loads /locales/{lang}.json. Serve the library's own
-// English bundle plus the Playground's partial cs / sk ones (the new components' keys), so a switch neither 404s
-// in the console nor leaves the review with English-only labels.
+// The header Locale switch calls getI18n().setLocale(), which loads /locales/{lang}.json. Each served bundle is the
+// library's own (Birko TASK-782 ships en, sk and cs) with the Playground's file of the same name merged on top; that
+// file holds only the Playground's own keys (pg.*, a bws.* demo), so a library string is translated in one place.
 mkdirSync('wwwroot/locales', { recursive: true });
-copyFileSync(`${BIRKO_SRC}/Birko.Web.Components/locales/en.json`, 'wwwroot/locales/en.json');
+const LIB_LOCALES = `${BIRKO_SRC}/Birko.Web.Components/locales`;
+const readJson = (f) => JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, ''));
+const merge = (a, b) => {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    out[k] = v && typeof v === 'object' && a[k] && typeof a[k] === 'object' ? merge(a[k], v) : v;
+  }
+  return out;
+};
+const bundles = new Set([...readdirSync(LIB_LOCALES), ...readdirSync('locales')].filter((f) => f.endsWith('.json')));
+for (const f of bundles) {
+  const lib = existsSync(`${LIB_LOCALES}/${f}`) ? readJson(`${LIB_LOCALES}/${f}`) : {};
+  const own = existsSync(`locales/${f}`) ? readJson(`locales/${f}`) : {};
+  writeFileSync(`wwwroot/locales/${f}`, JSON.stringify(merge(lib, own), null, 2));
+}
 // Birko TASK-769 — the shared diff vectors, fetched by diff-vectors-smoke.
 copyFileSync(`${BIRKO_SRC}/Birko.Web.Core/src/diff/diff-vectors.json`, 'wwwroot/__diff-vectors.json');
-for (const f of readdirSync('locales')) if (f.endsWith('.json')) copyFileSync(`locales/${f}`, `wwwroot/locales/${f}`);
 // TASK-750 — i18n-chain-smoke's bundles, served as real files: the suite must not replace window.fetch, which
 // backport-smoke stubs while it runs beside it.
 for (const dir of ['', 'modules/orders']) {

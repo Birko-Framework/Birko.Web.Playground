@@ -93,6 +93,36 @@ for (const k of Object.keys(KEPT)) {
   check(`kept: ${k} is still in en.json and still unread (else drop it from KEPT)`, inBundle.has(k) && !isRead(k));
 }
 
+// ── 3. translations (Birko TASK-782) ───────────────────────────────────────────────────────────────────────
+// Every other bundle beside en.json carries exactly its keys, with the same {placeholder} names, so a new English
+// string cannot ship untranslated without this failing. A translation may give plural forms where English has one
+// string (Slovak and Czech count `few` / `many`), and then needs `other`, which t() falls back to.
+const LOCALES = `${WEB}/Birko.Web.Components/locales`;
+const enJson = JSON.parse(readFileSync(BUNDLE, 'utf8'));
+const at = (obj, key) => key.split('.').reduce((o, k) => (o !== null && typeof o === 'object' ? o[k] : undefined), obj);
+const placeholders = (v) => [...new Set(
+  (typeof v === 'string' ? [v] : Object.values(v ?? {})).flatMap((s) => String(s).match(/\{[A-Za-z0-9_]+\}/g) ?? []),
+)].sort().join(' ');
+const translations = readdirSync(LOCALES).filter((f) => f.endsWith('.json') && f !== 'en.json');
+check(`translations: Slovak and Czech ship beside en.json (${translations.join(', ') || 'none'})`,
+  ['sk.json', 'cs.json'].every((f) => translations.includes(f)));
+for (const f of translations) {
+  const json = JSON.parse(readFileSync(`${LOCALES}/${f}`, 'utf8').replace(/^﻿/, ''));
+  const keys = new Set(leaves(json));
+  const absent = bundleKeys.filter((k) => !keys.has(k));
+  const extra = [...keys].filter((k) => !inBundle.has(k));
+  for (const k of absent) check(`${f}: ${k} is in en.json but not translated`, false);
+  for (const k of extra) check(`${f}: ${k} is not in en.json (a stale or misplaced key)`, false);
+  const wrong = bundleKeys.filter((k) => keys.has(k) && placeholders(at(json, k)) !== placeholders(at(enJson, k)));
+  for (const k of wrong) {
+    check(`${f}: ${k} has placeholders [${placeholders(at(json, k))}], en.json [${placeholders(at(enJson, k))}]`, false);
+  }
+  const noOther = bundleKeys.filter((k) => { const v = at(json, k); return v !== null && typeof v === 'object' && !('other' in v); });
+  for (const k of noOther) check(`${f}: ${k} has plural forms but no 'other'`, false);
+  check(`${f}: every en.json key, no other, same placeholders (${bundleKeys.length - absent.length}/${bundleKeys.length})`,
+    absent.length + extra.length + wrong.length + noOther.length === 0);
+}
+
 const failed = results.filter((r) => r.startsWith('FAIL'));
 for (const r of results) console.log(r);
 console.log(`locale-keys-check: ${results.length - failed.length}/${results.length} passed`);

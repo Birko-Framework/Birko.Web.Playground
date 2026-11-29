@@ -1,7 +1,7 @@
 // Lab card for Birko TASK-797: a b-form relabels on a locale switch, in both of its ways. Left, a schema built in
 // code with t() and passed as a factory; right, a schema kept as data whose text is i18n keys. Switch the locale
 // from the ribbon (Locale → SK) with a value typed, an error shown and a field focused: the text changes, the rest
-// stays. The Slovak text is in locales/sk.json under pg.form (and common.required).
+// stays. The Slovak text is in locales/sk.json under pg.form; common.required comes from the library's sk.json (TASK-782).
 import { t } from 'birko-web-core';
 import type { BForm, FormSchema } from 'birko-web-components';
 

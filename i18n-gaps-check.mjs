@@ -10,7 +10,7 @@
 //      `bwc.select.noMatches`.
 //
 // The page is switched to Czech through the ribbon's locale item, as locale-switch-check.mjs does; the Czech words come
-// from this Playground's locales/cs.json.
+// from the library's locales/cs.json, which build.js serves (Birko TASK-782).
 // Run: node build.js && node i18n-gaps-check.mjs      (exit 0 = all pass, 1 = a FAIL)
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';

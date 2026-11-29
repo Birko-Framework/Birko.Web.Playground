@@ -426,13 +426,17 @@ void (async () => {
 
     // CR-M260 — SyncManager.dispose() unregisters the window 'online' listener (was leaked).
     let getPendingCalls = 0;
+    let enqueueSubs = 0;
     const fakeQueue = {
       pendingCount: 0,
       getPending: async () => { getPendingCalls++; return []; },
       getDead: async () => [], // TASK-581: sync() reads the dead actions first, to hold their entities
       getAll: async () => [],  // TASK-598: and the `syncing` ones a closed tab left behind
       update: async () => {},
+      updateIfPresent: async () => true,   // TASK-605: every write back after a read is conditional
       remove: async () => {},
+      // TASK-605: the manager listens for superseding writes, and dispose() must drop that too.
+      onEnqueue: () => { enqueueSubs++; return () => { enqueueSubs--; }; },
     } as unknown as ConstructorParameters<typeof SyncManager>[0];
     const sm = new SyncManager(fakeQueue, {} as ConstructorParameters<typeof SyncManager>[1], { syncInterval: 1_000_000, locks: null });   // TASK-598: no drain lock, whose acquisition outlasts the setTimeout(0) below
     window.dispatchEvent(new Event('online'));
@@ -443,6 +447,7 @@ void (async () => {
     await new Promise((r) => setTimeout(r, 0));
     check('M260 SyncManager syncs on online while live', callsWhileLive >= 1);
     check('M260 SyncManager dispose() unregisters online listener', getPendingCalls === callsWhileLive);
+    check(`TASK-605 SyncManager dispose() drops its enqueue subscription (${enqueueSubs} left)`, enqueueSubs === 0);
 
     // CR-M258 — b-tree-menu emits load-error (no unhandled rejection) when lazy onExpand rejects.
     if (!customElements.get('b-tree-menu')) define('b-tree-menu', BTreeMenu);

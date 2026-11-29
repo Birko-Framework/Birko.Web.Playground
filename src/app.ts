@@ -76,6 +76,8 @@ if (new URLSearchParams(location.search).has('smoke')) {
   if (runs('modal-title-smoke')) void import('./modal-title-smoke.js');
   // TASK-598 — SyncManager recovers a write a closed tab left `syncing`, and one tab drains at a time.
   if (runs('sync-interrupt-smoke')) void import('./sync-interrupt-smoke.js');
+  // TASK-605 — a superseding write replaces the queued one in one transaction, and a replaced in-flight write is never put back.
+  if (runs('sync-supersede-smoke')) void import('./sync-supersede-smoke.js');
   // TASK-524 — OAuth redirect sign-in: auth fragment, JWT expiry, scheduled and 401 refresh, the clients' token.
   if (runs('auth-session-smoke')) void import('./auth-session-smoke.js');
   // TASK-525 — b-tabs reorder, b-split-panel resize with persisted sizes, captureLayout / applyLayout.

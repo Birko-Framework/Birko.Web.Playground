@@ -786,6 +786,25 @@ check(`-sm and the default do not move (${tok.sm}px / ${tok.md}px)`, tok.sm === 
 check(`size="lg" b-input and b-qty-stepper reach 44px on a fine pointer (${tok.inputLg} / ${tok.stepperLg})`,
   tok.inputLg >= 44 && tok.stepperLg >= 44);
 
+// ── 10. A primary tint exists in every theme, built from that theme's own primary (Birko TASK-671) ─────────
+// danger / success / warning / info had --b-color-*-alpha-{bg,border}; primary did not, so Reps' offer card stayed
+// neutral for want of a token. Each theme's pair is its own primary at the family's opacity (0.08 / 0.3 on light
+// surfaces, 0.15 / 0.4 on dark): finstat's must be green, not the inherited light blue.
+const parseRgba = (s) => { const m = s.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map((x) => Number(x.trim())); return { rgb: p.slice(0, 3).join(','), a: p[3] ?? 1 }; };
+const hexRgb = (h) => { const x = h.replace('#', ''); return [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16)).join(','); };
+for (const [theme, bgA, borderA] of [['light', 0.08, 0.3], ['dark', 0.15, 0.4], ['neon', 0.15, 0.4], ['finstat', 0.08, 0.3]]) {
+  await load(theme, { width: 800, height: 600 });
+  const t = await page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const g = (n) => cs.getPropertyValue(n).trim();
+    return { primary: g('--b-color-primary'), bg: g('--b-color-primary-alpha-bg'), border: g('--b-color-primary-alpha-border'), info: g('--b-color-info-alpha-bg') };
+  });
+  const bg = parseRgba(t.bg), border = parseRgba(t.border), info = parseRgba(t.info);
+  check(`${theme}: --b-color-primary-alpha-bg / -border are ${t.primary} at ${bgA} / ${borderA} (${t.bg || 'missing'} / ${t.border || 'missing'})`,
+    !!bg && !!border && bg.rgb === hexRgb(t.primary) && border.rgb === hexRgb(t.primary) && bg.a === bgA && border.a === borderA
+    && !!info && info.a === bgA);
+}
+
 check(`no page errors during the run (${pageErrors.length})`, pageErrors.length === 0);
 if (pageErrors.length) for (const e of pageErrors) console.log(`  PAGEERROR: ${e}`);
 

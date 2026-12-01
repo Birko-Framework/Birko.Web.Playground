@@ -110,6 +110,94 @@ void (async () => {
       check(`TASK-604: none of it writes to the console (${noise.length}${noise.length ? `: ${noise[0]}` : ''})`, noise.length === 0);
     }
 
+    // Birko TASK-929 — a field type b-form cannot draw used to become a text box, silently (Symbio's 'segmented', meant
+    // as 'option-group', cost a gate round). Now it shows an error in place and reports once; the rest of the form works.
+    // A consumer's own type registers with BForm.registerFieldType. Reached through customElements, so this file still
+    // builds against a Birko.Web without the new exports (the red check).
+    {
+      type FormEl = HTMLElement & { setSchema(s: unknown): void; getValues(): Record<string, unknown>; setValues(v: Record<string, unknown>): void };
+      const BFormCls = customElements.get('b-form') as unknown as {
+        registerFieldType?: (type: string, render: (attrs: string) => string) => void;
+        isFieldType?: (type: string) => boolean;
+      };
+      check(`TASK-929: BForm has registerFieldType (${typeof BFormCls.registerFieldType})`, typeof BFormCls.registerFieldType === 'function');
+      const settle = () => new Promise((r) => setTimeout(r, 30));
+      const host = document.createElement('div');
+      host.style.cssText = 'position:absolute;left:-9999px;top:0;width:600px';
+      document.body.appendChild(host);
+      const errors: string[] = [];
+      const origError = console.error;
+      console.error = (...a: unknown[]) => { errors.push(a.join(' ')); origError.apply(console, a); };
+      try {
+        const form = document.createElement('b-form') as FormEl;
+        host.appendChild(form);
+        await settle();
+        form.setSchema({ name: 'root', children: [
+          { name: 'title', type: 'text', label: 'Title' },
+          { name: 'status', type: 'segmented', label: 'Status', options: [{ value: 'a', label: 'A' }] },
+        ] });
+        await settle();
+        const box = form.shadowRoot!.querySelector('[data-field="status"]');
+        check(`TASK-929: an unknown type shows an error in place, naming field and type ("${box?.textContent?.trim()}")`,
+          !!box?.classList.contains('b-form-field--unknown') && /segmented/.test(box.textContent ?? '') && /status/.test(box.textContent ?? ''));
+        check(`TASK-929: ...not a text box (${box?.querySelector('b-input') ? 'b-input found' : 'no b-input'})`, !box?.querySelector('b-input'));
+        (form as unknown as { update(): void }).update?.();
+        await settle();
+        const reports = errors.filter((e) => /unknown type "segmented"/.test(e));
+        check(`TASK-929: it is reported once, by name, even after a re-render (${reports.length}: ${reports[0] ?? 'none'})`, reports.length === 1 && /"status"/.test(reports[0]));
+        form.setValues({ title: 'Hello' });
+        const values = form.getValues();
+        check(`TASK-929: the rest of the form works (${JSON.stringify(values)})`, values.title === 'Hello' && !('status' in values));
+
+        // Every built-in still renders as itself (the one list and the switch agree).
+        const builtIns = ['text', 'password', 'email', 'number', 'percent', 'decimal', 'textarea', 'markdown', 'select', 'multi-select', 'tags',
+          'checkbox', 'switch', 'radio', 'search', 'option-group', 'file', 'range', 'date', 'datetime', 'date-range', 'time', 'country', 'custom'];
+        form.setSchema({ name: 'root', children: builtIns.map((t, i) => ({ name: `f${i}`, type: t, label: t, options: [{ value: 'x', label: 'X' }] })) });
+        await settle();
+        const flagged = [...form.shadowRoot!.querySelectorAll('.b-form-field--unknown')].map((e) => e.textContent);
+        check(`TASK-929: none of the ${builtIns.length} built-in types is flagged (${flagged.length ? flagged.join('; ') : 'none'})`, flagged.length === 0);
+        form.remove();
+
+        if (typeof BFormCls.registerFieldType === 'function') {
+          // A consumer's own field: an element with inputValue and a change event, like every Birko input.
+          class Smoke929Stars extends HTMLElement {
+            private _v = '';
+            get inputValue(): string { return this._v; }
+            set inputValue(v: string) { this._v = v; this.textContent = '★'.repeat(Number(v) || 0); }
+            pick(v: string): void { this.inputValue = v; this.dispatchEvent(new Event('change', { bubbles: true })); }
+          }
+          if (!customElements.get('smoke-929-stars')) customElements.define('smoke-929-stars', Smoke929Stars);
+          const reg = BFormCls.registerFieldType;
+          const refusals = ['text', 'custom'].map((t) => { try { reg(t, (a) => `<i ${a}></i>`); return `${t}: accepted`; } catch { return `${t}: refused`; } });
+          if (!BFormCls.isFieldType?.('stars')) reg('stars', (a) => `<smoke-929-stars ${a}></smoke-929-stars>`);
+          let dup = 'accepted';
+          try { reg('stars', (a) => `<i ${a}></i>`); } catch { dup = 'refused'; }
+          check(`TASK-929: registering a built-in, 'custom' or a taken type is refused (${refusals.join(', ')}, again: ${dup})`,
+            refusals.every((r) => r.endsWith('refused')) && dup === 'refused');
+
+          const f2 = document.createElement('b-form') as FormEl;
+          host.appendChild(f2);
+          await settle();
+          const changes: unknown[] = [];
+          f2.addEventListener('change', (e) => changes.push((e as CustomEvent).detail?.value));
+          f2.setSchema({ name: 'root', children: [{ name: 'rating', type: 'stars', label: 'Rating' }] });
+          await settle();
+          const stars = f2.shadowRoot!.querySelector<Smoke929Stars>('smoke-929-stars');
+          f2.setValues({ rating: '3' });
+          const afterSet = { shown: stars?.textContent, read: f2.getValues().rating };
+          stars?.pick('5');
+          await settle();
+          check(`TASK-929: a registered type renders, takes and gives its value, and reports a change (${JSON.stringify(afterSet)}, then ${JSON.stringify(f2.getValues())}, change ${JSON.stringify(changes)})`,
+            !!stars && stars.getAttribute('data-path') === 'rating' && afterSet.shown === '★★★' && afterSet.read === '3'
+            && f2.getValues().rating === '5' && changes.includes('5') && !f2.shadowRoot!.querySelector('.b-form-field--unknown'));
+          f2.remove();
+        }
+      } finally {
+        console.error = origError;
+        host.remove();
+      }
+    }
+
     // TASK-040 — iOS-safe audio cue (prime/beep must not throw)
     const cue = createAudioCue();
     cue.prime();

@@ -50,16 +50,19 @@ void (async () => {
         },
       };
       const tick = () => new Promise((r) => setTimeout(r, 0));
-      // Pass everything through (other smokes log concurrently and verify.mjs reads them) and count what is not ours.
+      // Spy on warn and error only, pass everything through, and count only what is about the wake lock (other smokes
+      // run concurrently and warn about themselves). NOT console.log: i18n-chain-smoke wraps console.log to hear every
+      // suite's summary, and a log spy swapped and restored around it threw its wrapper away, so it never heard the rest
+      // and failed its "every other suite finished first" precondition (found 2026-12-01). Restored only if still ours.
       const noise: string[] = [];
-      const orig = { log: console.log, warn: console.warn, error: console.error };
-      for (const k of ['log', 'warn', 'error'] as const) {
-        console[k] = (...a: unknown[]) => {
-          // Other smokes run concurrently and may warn about themselves (a b-ribbon height, …): count only what is about
-          // the wake lock.
+      const orig = { warn: console.warn, error: console.error };
+      const spies: Partial<Record<'warn' | 'error', (...a: unknown[]) => void>> = {};
+      for (const k of ['warn', 'error'] as const) {
+        spies[k] = (...a: unknown[]) => {
           if (/wake/i.test(a.map(String).join(' '))) noise.push(`${k}: ${a.join(' ')}`);
           orig[k].apply(console, a);
         };
+        console[k] = spies[k]!;
       }
       const probe = createWakeLockManager() as Partial<ReturnType<typeof createWakeLockManager>>;
       check(`TASK-604: the manager reports status and onChange (${typeof probe.onChange})`, typeof probe.onChange === 'function');
@@ -125,7 +128,7 @@ void (async () => {
         check(`TASK-604: outside a secure context it reads insecure (${insecure})`, insecure === 'insecure');
       } finally {
         delete (navigator as unknown as { wakeLock?: unknown }).wakeLock;
-        Object.assign(console, orig);
+        for (const k of ['warn', 'error'] as const) if (console[k] === spies[k]) console[k] = orig[k];
       }
       check(`TASK-604: none of it writes to the console (${noise.length}${noise.length ? `: ${noise[0]}` : ''})`, noise.length === 0);
     }
@@ -147,7 +150,8 @@ void (async () => {
       document.body.appendChild(host);
       const errors: string[] = [];
       const origError = console.error;
-      console.error = (...a: unknown[]) => { errors.push(a.join(' ')); origError.apply(console, a); };
+      const errorSpy = (...a: unknown[]) => { errors.push(a.join(' ')); origError.apply(console, a); };
+      console.error = errorSpy;
       try {
         const form = document.createElement('b-form') as FormEl;
         host.appendChild(form);
@@ -230,7 +234,7 @@ void (async () => {
           f2.remove();
         }
       } finally {
-        console.error = origError;
+        if (console.error === errorSpy) console.error = origError;   // only if still ours (see the TASK-604 block)
         host.remove();
       }
     }

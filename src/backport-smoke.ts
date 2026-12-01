@@ -32,6 +32,84 @@ void (async () => {
     wake.release();
     check('wakeLock acquire/release no-throw', true);
 
+    // Birko TASK-604 — the outcome is observable: Reps reported "the screen went dark" and nothing could say whether the
+    // lock was ever held, because every failure path was silent. `status` / `error` / `onChange` tell the causes apart;
+    // the runtime stays silent. A fake navigator.wakeLock makes it deterministic (headless Chrome's own is not).
+    {
+      class FakeSentinel extends EventTarget {
+        async release(): Promise<void> { this.dispatchEvent(new Event('release')); }
+      }
+      let mode: 'grant' | 'deny' = 'grant';
+      const sentinels: FakeSentinel[] = [];
+      const fake = {
+        async request(): Promise<FakeSentinel> {
+          if (mode === 'deny') throw new DOMException('Battery saver is on', 'NotAllowedError');
+          const s = new FakeSentinel();
+          sentinels.push(s);
+          return s;
+        },
+      };
+      const tick = () => new Promise((r) => setTimeout(r, 0));
+      // Pass everything through (other smokes log concurrently and verify.mjs reads them) and count what is not ours.
+      const noise: string[] = [];
+      const orig = { log: console.log, warn: console.warn, error: console.error };
+      for (const k of ['log', 'warn', 'error'] as const) {
+        console[k] = (...a: unknown[]) => {
+          if (!String(a[0] ?? '').startsWith('[playground]')) noise.push(`${k}: ${a.join(' ')}`);
+          orig[k].apply(console, a);
+        };
+      }
+      const probe = createWakeLockManager() as Partial<ReturnType<typeof createWakeLockManager>>;
+      check(`TASK-604: the manager reports status and onChange (${typeof probe.onChange})`, typeof probe.onChange === 'function');
+      if (typeof probe.onChange === 'function') try {
+        Object.defineProperty(navigator, 'wakeLock', { configurable: true, get: () => fake });
+        const wl = createWakeLockManager();
+        const seen: string[] = [];
+        const off = wl.onChange((s) => seen.push(s));
+        wl.onChange(() => { throw new Error('a listener that throws'); });
+        check(`TASK-604: a new manager is idle (${wl.status})`, wl.status === 'idle' && wl.error === null);
+        wl.acquire();
+        await tick();
+        check(`TASK-604: granted reads held (${seen.join(' → ')}, held ${wl.held})`, wl.status === 'held' && wl.held && seen.join(',') === 'requesting,held');
+        sentinels[0].dispatchEvent(new Event('release'));   // the browser drops it as the page hides
+        check(`TASK-604: a lock the browser dropped reads released (${wl.status}, held ${wl.held})`, wl.status === 'released' && !wl.held);
+        document.dispatchEvent(new Event('visibilitychange'));   // back in front: requested again
+        await tick();
+        check(`TASK-604: back in front it is held again (${wl.status}, ${sentinels.length} requests)`, wl.status === 'held' && sentinels.length === 2);
+        wl.release();
+        check(`TASK-604: release() reads idle (${seen.join(' → ')})`, wl.status === 'idle' && seen.at(-1) === 'idle');
+        off();
+        const before = seen.length;
+        mode = 'deny';
+        wl.acquire();
+        await tick();
+        check(`TASK-604: a refusal reads denied with its reason (${wl.status}, "${wl.error}"), and a stopped listener hears nothing (${seen.length - before} calls)`,
+          wl.status === 'denied' && wl.error === 'NotAllowedError: Battery saver is on' && !wl.held && seen.length === before);
+        wl.release();
+
+        Object.defineProperty(navigator, 'wakeLock', { configurable: true, get: () => undefined });
+        const none = createWakeLockManager();
+        none.acquire();
+        check(`TASK-604: no Wake Lock API reads unsupported (${none.status})`, none.status === 'unsupported');
+        none.release();
+        let insecure = 'not run';
+        try {
+          Object.defineProperty(window, 'isSecureContext', { configurable: true, get: () => false });
+          const http = createWakeLockManager();
+          http.acquire();
+          insecure = http.status;
+          http.release();
+        } finally {
+          delete (window as unknown as { isSecureContext?: boolean }).isSecureContext;
+        }
+        check(`TASK-604: outside a secure context it reads insecure (${insecure})`, insecure === 'insecure');
+      } finally {
+        delete (navigator as unknown as { wakeLock?: unknown }).wakeLock;
+        Object.assign(console, orig);
+      }
+      check(`TASK-604: none of it writes to the console (${noise.length}${noise.length ? `: ${noise[0]}` : ''})`, noise.length === 0);
+    }
+
     // TASK-040 — iOS-safe audio cue (prime/beep must not throw)
     const cue = createAudioCue();
     cue.prime();

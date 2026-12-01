@@ -202,8 +202,11 @@ class PgDeviceDemo extends HTMLElement {
     const on = (act: string, fn: () => void): void => {
       this.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
     };
-    on('wake', () => { wake.acquire(); say(`wake lock: ${wake.held ? 'held' : 'requested (may be denied off-gesture)'}`); });
-    on('wake-off', () => { wake.release(); say('wake lock released'); });
+    // Birko TASK-604: the status says what became of the request (held / denied with the reason / unsupported / insecure /
+    // released by the browser), live, so a device pass can read it on the phone.
+    wake.onChange((status, error) => say(`wake lock: ${status}${error ? ` (${error})` : ''}`));
+    on('wake', () => wake.acquire());
+    on('wake-off', () => wake.release());
     on('beep', () => { cue.prime(); cue.beep({ frequency: 660, durationMs: 120, vibrate: 20 }); say('beep'); });
     on('sw-on', () => { void registerServiceWorker(swUrl()).then((reg) => say(reg ? 'SW registered — see DevTools → Application; go Offline + reload' : 'SW registration failed / unsupported')); });
     on('sw-off', () => { void (async () => {

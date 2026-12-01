@@ -11,6 +11,8 @@ void Object.keys(BirkoWebComponents).length;
 if (new URLSearchParams(location.search).has('kb')) void import('./undo-delete-kb.js');
 // TASK-978 — fixtures table-rows-keyboard-check.mjs drives with trusted keys (rows opened by keyboard).
 if (new URLSearchParams(location.search).has('rows')) void import('./table-rows-kb.js');
+// Birko TASK-603 — a page's height in each shell: phone, desktop ordinary, desktop `fill` (/?fill=1).
+if (new URLSearchParams(location.search).has('fill')) void import('./fill-preview.js');
 // TASK-801 — a Shell list page with a getter entityLabel, for locale-switch-check.mjs.
 if (new URLSearchParams(location.search).has('crud')) void import('./crud-locale-fixture.js');
 

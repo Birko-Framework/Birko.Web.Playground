@@ -3976,6 +3976,134 @@ void (async () => {
       viaAttr.remove();
       viaConfig.remove();
     }
+
+    // Birko TASK-603: a page's `height: 100%` resolved nowhere, because the band it sits in had no height: the desktop
+    // shells' .app-content-inner was content-height, and the mobile shell left the consumer's outlet at auto. Now the
+    // mobile shell gives its outlet the band, and a desktop page fills only when it says so (`fill`); every other
+    // desktop page stays as tall as its content.
+    {
+      const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      class FillSmokeShell extends BAppShell {
+        breadcrumb = false;
+        protected get brandName() { return 'Smoke'; }
+        protected get storagePrefix() { return 'smoke-603'; }
+        protected getUserName() { return ''; }
+        protected t(key: string) { return key; }
+        protected onSignOut() {}
+        protected getRibbonTabs() { return []; }
+        protected getActiveTabId() { return ''; }
+        protected onTabChange() {}
+        protected get showStatusBar() { return false; }
+        protected get showCommandPalette() { return false; }
+        // As Symbio does: something above the slot that a fill page must leave room for.
+        protected override renderContent(): string {
+          const html = super.renderContent();
+          return this.breadcrumb ? html.replace('<slot></slot>', '<div id="crumb" style="height:30px">Home / Page</div><slot></slot>') : html;
+        }
+      }
+      class PlainSmokePage extends BasePage {
+        protected get pageTitle() { return 'Plain'; }
+        protected renderContent() { return '<div style="height:120px">short</div>'; }
+      }
+      class FillSmokePage extends BasePage {
+        protected get pageTitle() { return 'Fill'; }
+        protected get fill() { return true; }
+        protected renderContent() { return '<div class="pane"><div style="height:2000px">tall</div></div>'; }
+        static get styles() {
+          return super.styles + '.pane { flex: 1; min-height: 0; overflow: auto; }';
+        }
+      }
+      if (!customElements.get('smoke-603-shell')) define('smoke-603-shell', FillSmokeShell);
+      if (!customElements.get('smoke-603-plain')) define('smoke-603-plain', PlainSmokePage);
+      if (!customElements.get('smoke-603-fill')) define('smoke-603-fill', FillSmokePage);
+
+      const mount = async (crumb: boolean) => {
+        const shell = document.createElement('smoke-603-shell') as FillSmokeShell;
+        shell.breadcrumb = crumb;
+        shell.style.height = '420px';
+        document.body.appendChild(shell);
+        await settle();
+        return shell;
+      };
+      // The height a fill page should get: the inner wrapper's content box, less what the shell put above the slot.
+      const band = (shell: HTMLElement) => {
+        const inner = shell.shadowRoot!.querySelector<HTMLElement>('.app-content-inner')!;
+        const cs = getComputedStyle(inner);
+        const crumb = shell.shadowRoot!.querySelector<HTMLElement>('#crumb')?.offsetHeight ?? 0;
+        return inner.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - crumb;
+      };
+      const h = (el: Element) => Math.round(el.getBoundingClientRect().height * 10) / 10;
+      const scrolls = (shell: HTMLElement) => {
+        const main = shell.shadowRoot!.querySelector<HTMLElement>('.app-content')!;
+        return main.scrollHeight - main.clientHeight;
+      };
+
+      // An ordinary page stays as tall as its content: the guard that the other ~160 Symbio pages do not move.
+      {
+        const shell = await mount(false);
+        const page = document.createElement('smoke-603-plain');
+        shell.appendChild(page);
+        await settle();
+        const contentH = h(page.shadowRoot!.querySelector('.page-header')!) + 120;
+        check(`TASK-603: an ordinary page stays content-height in a desktop shell (${h(page)}px, content ≈ ${Math.round(contentH)}px, shell fill-page=${shell.hasAttribute('fill-page')})`,
+          Math.abs(h(page) - contentH) < 40 && h(page) < 300 && !shell.hasAttribute('fill-page'));
+        shell.remove();
+      }
+      // A fill page gets the band, less a breadcrumb above it, and scrolls its own pane rather than the band.
+      for (const crumb of [false, true]) {
+        const shell = await mount(crumb);
+        const page = document.createElement('smoke-603-fill');
+        shell.appendChild(page);
+        await settle();
+        const want = band(shell);
+        check(`TASK-603: a fill page is the band's height${crumb ? ', less the breadcrumb' : ''} (${h(page)}px, band ${Math.round(want)}px)`,
+          shell.hasAttribute('fill-page') && Math.abs(h(page) - want) < 1.5);
+        check(`TASK-603: ...its tall content scrolls inside the page, not the band (band overflow ${scrolls(shell)}px)`, scrolls(shell) <= 1);
+        // Navigating away: the next ordinary page is content-height again.
+        page.remove();
+        const next = document.createElement('smoke-603-plain');
+        shell.appendChild(next);
+        await settle();
+        check(`TASK-603: after the fill page leaves, the shell lets go (fill-page=${shell.hasAttribute('fill-page')}, next page ${h(next)}px)`,
+          !shell.hasAttribute('fill-page') && h(next) < 300);
+        shell.remove();
+      }
+      // The `fill` attribute does the same, and a page inside a router outlet finds the shell too.
+      {
+        const shell = await mount(false);
+        const outlet = document.createElement('div');
+        shell.appendChild(outlet);
+        const page = document.createElement('smoke-603-plain');
+        page.setAttribute('fill', '');
+        outlet.appendChild(page);
+        await settle();
+        check(`TASK-603: a page with the fill attribute, inside an outlet, is the band's height (${h(page)}px, band ${Math.round(band(shell))}px)`,
+          shell.hasAttribute('fill-page') && Math.abs(h(page) - band(shell)) < 1.5);
+        shell.remove();
+      }
+      // The mobile shell: its outlet is the band, so every page fills; a taller page still scrolls the band.
+      {
+        const shell = document.createElement('smoke-mobile-shell');
+        shell.style.height = '560px';
+        const outlet = document.createElement('div');
+        const page = document.createElement('smoke-603-plain');
+        outlet.appendChild(page);
+        shell.appendChild(outlet);
+        document.body.appendChild(shell);
+        await settle();
+        const content = shell.shadowRoot!.querySelector<HTMLElement>('.mobile-content')!;
+        check(`TASK-603: the mobile shell's outlet is the band (${h(outlet)}px, band ${content.clientHeight}px) and so is the page (${h(page)}px)`,
+          Math.abs(h(outlet) - content.clientHeight) < 1.5 && Math.abs(h(page) - content.clientHeight) < 1.5);
+        const tall = document.createElement('div');
+        tall.style.height = '1500px';
+        page.appendChild(tall);
+        page.shadowRoot!.querySelector('.page-header')?.insertAdjacentHTML('afterend', '<div style="height:1500px"></div>');
+        await settle();
+        check(`TASK-603: a taller mobile page still scrolls the band (overflow ${content.scrollHeight - content.clientHeight}px)`,
+          content.scrollHeight - content.clientHeight > 500);
+        shell.remove();
+      }
+    }
   } catch (e) {
     check(`unexpected throw: ${(e as Error).message}`, false);
   }

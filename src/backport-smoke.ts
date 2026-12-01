@@ -3112,9 +3112,9 @@ void (async () => {
         key(kb, 'a', ' ');
         check(`TASK-954: Space (pick up) is said at once ("${live(kb)}")`, /^Picked up card: A\./.test(live(kb)));
         key(kb, 'a', 'ArrowDown');
-        check(`TASK-954: ↓ is said at once ("${live(kb)}")`, live(kb) === 'Column: To do, position: 2');
+        check(`TASK-954: ↓ is said at once ("${live(kb)}")`, live(kb) === 'Column To do, position 2.');
         key(kb, 'a', 'ArrowRight');
-        check(`TASK-954: → is said at once ("${live(kb)}")`, /^Column: Done, position: \d$/.test(live(kb)));
+        check(`TASK-954: → is said at once ("${live(kb)}")`, /^Column Done, position \d\.$/.test(live(kb)));
         key(kb, 'a', 'Enter');
         check(`TASK-954: Enter (drop) is said at once ("${live(kb)}", a in ${colOf(kb, 'a')})`, live(kb) === 'Card dropped.' && colOf(kb, 'a') === 'done');
         await settle();

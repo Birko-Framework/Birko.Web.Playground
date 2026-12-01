@@ -1722,7 +1722,7 @@ try {
     await page.keyboard.press('ArrowRight');
     const two = await kbState();
     check(`TASK-947: by keyboard, → reaches In progress ("${one.live}") and the next → does not enter the locked Done ("${two.live}")`,
-      /In progress/.test(one.live) && /Done/.test(two.live) && !/Column: Done/.test(two.live));
+      /In progress/.test(one.live) && /Done/.test(two.live) && !/Column:? Done, position/.test(two.live));
     await page.keyboard.press('Enter');
     await new Promise((r) => setTimeout(r, 60));
     check(`TASK-947: Enter drops the card in In progress (D in ${(await kbState()).d})`, (await kbState()).d === 'doing');

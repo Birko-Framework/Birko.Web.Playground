@@ -55,7 +55,9 @@ void (async () => {
       const orig = { log: console.log, warn: console.warn, error: console.error };
       for (const k of ['log', 'warn', 'error'] as const) {
         console[k] = (...a: unknown[]) => {
-          if (!String(a[0] ?? '').startsWith('[playground]')) noise.push(`${k}: ${a.join(' ')}`);
+          // Other smokes run concurrently and may warn about themselves (a b-ribbon height, …): count only what is about
+          // the wake lock.
+          if (/wake/i.test(a.map(String).join(' '))) noise.push(`${k}: ${a.join(' ')}`);
           orig[k].apply(console, a);
         };
       }
@@ -86,6 +88,24 @@ void (async () => {
         check(`TASK-604: a refusal reads denied with its reason (${wl.status}, "${wl.error}"), and a stopped listener hears nothing (${seen.length - before} calls)`,
           wl.status === 'denied' && wl.error === 'NotAllowedError: Battery saver is on' && !wl.held && seen.length === before);
         wl.release();
+
+        // v0.5.12 review: released while the request is in flight, a late refusal is not a denial.
+        const late = createWakeLockManager();
+        late.acquire();
+        late.release();
+        await tick();
+        check(`TASK-604: a refusal that lands after release() reads idle, not denied (${late.status}, ${late.error})`, late.status === 'idle' && late.error === null);
+        // ...and acquire() while an earlier request is still in flight reads requesting, not the release()'s idle.
+        mode = 'grant';
+        const again = createWakeLockManager();
+        again.acquire();
+        again.release();
+        again.acquire();
+        const during = again.status;
+        await tick();
+        check(`TASK-604: acquire() during an in-flight request reads requesting, then held (${during} → ${again.status})`, during === 'requesting' && again.status === 'held');
+        again.release();
+        mode = 'deny';
 
         Object.defineProperty(navigator, 'wakeLock', { configurable: true, get: () => undefined });
         const none = createWakeLockManager();
@@ -148,6 +168,23 @@ void (async () => {
         form.setValues({ title: 'Hello' });
         const values = form.getValues();
         check(`TASK-929: the rest of the form works (${JSON.stringify(values)})`, values.title === 'Hello' && !('status' in values));
+
+        // v0.5.12 review: a required field drawn as unknown has nothing to fill, so it must not block every submit.
+        form.setSchema({ name: 'root', children: [
+          { name: 'title', type: 'text', label: 'Title' },
+          { name: 'kind', type: 'segmented', label: 'Kind', required: true },
+        ] });
+        await settle();
+        const verdict = (form as unknown as { validate(): { valid: boolean; errors: Record<string, string> } }).validate();
+        check(`TASK-929: a required unknown field does not block the form (valid ${verdict.valid}, errors ${JSON.stringify(verdict.errors)})`,
+          verdict.valid && !verdict.errors.kind);
+        // ...and HTML input types keep working as the text box they always were (Symbio's profile phone is `tel`).
+        form.setSchema({ name: 'root', children: ['tel', 'url', 'color', 'month', 'week', 'datetime-local'].map((t) => ({ name: t.replace('-', ''), type: t, label: t })) });
+        await settle();
+        form.setValues({ tel: '+421 900 000 000' });
+        const native = { flagged: form.shadowRoot!.querySelectorAll('.b-form-field--unknown').length, tel: form.getValues().tel, input: !!form.shadowRoot!.querySelector('[data-field="tel"] b-input') };
+        check(`TASK-929: HTML input types (tel, url, …) are not flagged and keep their value (${JSON.stringify(native)})`,
+          native.flagged === 0 && native.tel === '+421 900 000 000' && native.input);
 
         // Every built-in still renders as itself (the one list and the switch agree).
         const builtIns = ['text', 'password', 'email', 'number', 'percent', 'decimal', 'textarea', 'markdown', 'select', 'multi-select', 'tags',

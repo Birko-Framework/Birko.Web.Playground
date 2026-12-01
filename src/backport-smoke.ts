@@ -4103,6 +4103,52 @@ void (async () => {
           content.scrollHeight - content.clientHeight > 500);
         shell.remove();
       }
+
+      // Birko TASK-670: the page gutter. Reps copied `.base-page { padding: var(--b-space-lg) }` into eleven pages, and the
+      // two that forgot it (Today, Settings) sat flush against the screen edge. BMobileAppShell now hands BasePage the
+      // gutter; a desktop shell, which pads its own band, does not; a page overrides it with an ordinary rule.
+      {
+        class GutterNonePage extends BasePage {
+          protected get pageTitle() { return 'Full bleed'; }
+          static get styles() { return super.styles + '.base-page { padding: 0; }'; }
+        }
+        class GutterCopyPage extends BasePage {
+          protected get pageTitle() { return 'Copy'; }
+          static get styles() { return super.styles + '.base-page { padding: var(--b-space-lg, 1rem); }'; }
+        }
+        if (!customElements.get('smoke-670-none')) define('smoke-670-none', GutterNonePage);
+        if (!customElements.get('smoke-670-copy')) define('smoke-670-copy', GutterCopyPage);
+        const pad = (page: Element) => parseFloat(getComputedStyle(page.shadowRoot!.querySelector('.base-page')!).paddingLeft);
+        const probe = document.createElement('div');
+        probe.style.width = 'var(--b-space-lg, 1rem)';
+        document.body.appendChild(probe);
+        const gutter = probe.getBoundingClientRect().width;
+        probe.remove();
+
+        const mobile = document.createElement('smoke-mobile-shell');
+        mobile.style.height = '560px';
+        const outlet = document.createElement('div');
+        const plain = document.createElement('smoke-603-plain');
+        const none = document.createElement('smoke-670-none');
+        const copy = document.createElement('smoke-670-copy');
+        outlet.append(plain, none, copy);
+        mobile.appendChild(outlet);
+        document.body.appendChild(mobile);
+        await settle();
+        const title = plain.shadowRoot!.querySelector('.page-title')!.getBoundingClientRect().left - mobile.getBoundingClientRect().left;
+        check(`TASK-670: a page in the mobile shell gets the gutter without asking (padding ${pad(plain)}px, gutter ${gutter}px; title ${Math.round(title)}px from the edge)`,
+          Math.abs(pad(plain) - gutter) < 0.5 && title >= gutter - 0.5);
+        check(`TASK-670: a page's own .base-page { padding: 0 } wins, no !important (${pad(none)}px)`, pad(none) === 0);
+        check(`TASK-670: a page that still carries the copy gets one gutter, not two (${pad(copy)}px)`, Math.abs(pad(copy) - gutter) < 0.5);
+        mobile.remove();
+
+        const desk = await mount(false);
+        const page = document.createElement('smoke-603-plain');
+        desk.appendChild(page);
+        await settle();
+        check(`TASK-670: a desktop shell adds no page gutter of its own (${pad(page)}px; its band is padded)`, pad(page) === 0);
+        desk.remove();
+      }
     }
   } catch (e) {
     check(`unexpected throw: ${(e as Error).message}`, false);

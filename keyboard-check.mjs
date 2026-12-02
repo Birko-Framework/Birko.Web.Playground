@@ -1706,7 +1706,7 @@ try {
     };
     const ax = await boardAx();
     check(`TASK-1029: the board is an application, named, with its keys described (${JSON.stringify(ax)})`,
-      ax.role === 'application' && ax.name === 'Kanban board' && ax.description.startsWith('Arrow keys move between cards.'));
+      ax.role === 'application' && ax.name === 'Kanban board' && ax.description.includes('Arrow keys move between cards.'));
     await page.evaluate(() => document.getElementById('kb-board').setAttribute('disabled', ''));
     const disabledAx = await boardAx();
     await page.evaluate(() => document.getElementById('kb-board').removeAttribute('disabled'));
@@ -1840,13 +1840,24 @@ try {
     });
     const settle = () => new Promise((r) => setTimeout(r, 80));
     const kbLive = () => page.evaluate(() => document.getElementById('kb-board').shadowRoot.querySelector('[aria-live]').textContent.trim());
+    // On entry the place is in the board's own description (read with its name by NVDA, measured), not a live
+    // announcement, which Narrator read on top of the card it reads itself (the user's test): the description is kept
+    // naming the tab-stop card before focus arrives.
+    const boardDescription = () => page.evaluate(async () => {
+      const board = document.getElementById('kb-board').shadowRoot.querySelector('.board');
+      return board.getRootNode().getElementById(board.getAttribute('aria-describedby'))?.textContent ?? '';
+    });
+    check(`TASK-1029: before entry the board's description already names the tab-stop card (${await boardDescription()})`,
+      /^To do: Task A, 1 of 2\. Arrow keys move between cards\./.test(await boardDescription()));
     await page.evaluate(() => document.getElementById('kb-before').focus());
     await page.keyboard.press('Tab'); await settle();
-    check(`TASK-1029: Tab into the board says the board, the card's place and the keys (${await kbLive()})`,
-      /^Kanban board. To do: Task A, 1 of 2. Arrow keys move between cards./.test(await kbLive()));
+    check(`TASK-1029: Tab into the board posts nothing live: the description carries the place (live "${await kbLive()}")`,
+      (await kbLive()) === '');
     await page.keyboard.press('ArrowDown'); await settle();
-    check(`TASK-1029: ↓ within a column says no place: the screen reader reads the card itself (${(await kbLive()).slice(0, 40)})`,
-      (await kbLive()).startsWith('Kanban board.'));
+    check(`TASK-1029: ↓ within a column says no place: the screen reader reads the card itself (live "${await kbLive()}")`,
+      (await kbLive()) === '');
+    check(`TASK-1029: the description follows the tab stop (${await boardDescription()})`,
+      (await boardDescription()).startsWith('To do: Task D, 2 of 2.'));
     await page.keyboard.press('ArrowRight'); await settle();
     check(`TASK-1029: → to another column says the card's place (${await kbLive()})`, (await kbLive()) === 'In progress: Task B, 1 of 1.');
     await page.keyboard.press('Space'); await settle(); await page.keyboard.press('ArrowLeft'); await settle();

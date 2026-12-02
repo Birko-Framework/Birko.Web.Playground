@@ -1817,6 +1817,48 @@ try {
     await page.evaluate(() => document.getElementById('kb-host').remove());
   }
 
+  // ── b-kanban: what a screen reader hears where it gives no focus speech of its own (TASK-1029) ──
+  // Measured with NVDA 2026.3 over the board as an application: it read the board on entry and the column on → but never
+  // the focused card, and it says either its own focus speech or the live region, not both. So the board says the place
+  // itself: everything on entry from outside, the place on reaching another list, nothing within one, and never over a
+  // move's own text. A fresh board, so the rows above keep theirs.
+  {
+    await page.evaluate(async () => {
+      document.getElementById('kb-host')?.remove();
+      const host = document.createElement('div');
+      host.id = 'kb-host';
+      host.style.cssText = 'position:fixed;top:0;left:0;z-index:99999;background:var(--b-bg);padding:8px;width:900px';
+      host.innerHTML = '<button id="kb-before">before</button><b-kanban id="kb-board"></b-kanban><button id="kb-after">after</button>';
+      document.body.prepend(host);
+      await customElements.whenDefined('b-kanban');
+      host.querySelector('b-kanban').setConfig({
+        columns: [{ id: 'todo', label: 'To do' }, { id: 'doing', label: 'In progress' }],
+        cards: [{ id: 'A', columnId: 'todo', title: 'Task A', order: 0 }, { id: 'D', columnId: 'todo', title: 'Task D', order: 1 },
+          { id: 'B', columnId: 'doing', title: 'Task B' }],
+      });
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    const settle = () => new Promise((r) => setTimeout(r, 80));
+    const kbLive = () => page.evaluate(() => document.getElementById('kb-board').shadowRoot.querySelector('[aria-live]').textContent.trim());
+    await page.evaluate(() => document.getElementById('kb-before').focus());
+    await page.keyboard.press('Tab'); await settle();
+    check(`TASK-1029: Tab into the board says the board, the card's place and the keys (${await kbLive()})`,
+      /^Kanban board. To do: Task A, 1 of 2. Arrow keys move between cards./.test(await kbLive()));
+    await page.keyboard.press('ArrowDown'); await settle();
+    check(`TASK-1029: ↓ within a column says no place: the screen reader reads the card itself (${(await kbLive()).slice(0, 40)})`,
+      (await kbLive()).startsWith('Kanban board.'));
+    await page.keyboard.press('ArrowRight'); await settle();
+    check(`TASK-1029: → to another column says the card's place (${await kbLive()})`, (await kbLive()) === 'In progress: Task B, 1 of 1.');
+    await page.keyboard.press('Space'); await settle(); await page.keyboard.press('ArrowLeft'); await settle();
+    await page.keyboard.press('Escape'); await settle();
+    check(`TASK-1029: Escape still says the cancel, not the place of the card the board refocuses (${await kbLive()})`,
+      (await kbLive()) === 'Drag cancelled.');
+    await page.keyboard.press('Space'); await settle(); await page.keyboard.press('ArrowLeft'); await settle();
+    await page.keyboard.press('Enter'); await settle();
+    check(`TASK-1029: Enter still says the drop (${await kbLive()})`, (await kbLive()) === 'Card dropped.');
+    await page.evaluate(() => document.getElementById('kb-host').remove());
+  }
+
   // ── b-kanban: controls on cards (TASK-958, FEATURE-022 D21) ──
   // Only the focused card's controls are in the Tab order, so a board whose every card has buttons stays one Tab stop
   // plus that card's controls. Real Tab, Shift+Tab, arrows, Escape and Space; one control is b-button-like (its real

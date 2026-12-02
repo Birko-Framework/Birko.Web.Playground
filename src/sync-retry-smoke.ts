@@ -210,6 +210,34 @@ void (async () => {
       check(`without entityId, writes to the same path keep their order (sent: ${s.api.sent.join(', ')})`,
         s.api.sent.join() === 'POST orders,POST invoices');
     }
+    {
+      // TASK-1052: writes queued in the same millisecond kept no order. The queue is read by the timestamp index, and
+      // equal timestamps fall back to the random id, so CI sent x/2 before x/1. A frozen clock makes every write tie.
+      const s = await setup();
+      managers.push(s.mgr);
+      const realNow = Date.now;
+      const frozen = realNow();
+      const ids: string[] = [];
+      try {
+        Date.now = () => frozen;
+        for (let i = 1; i <= 6; i++) ids.push(await s.enqueue('PUT', `t/${i}`, 't'));
+        ids.push(await s.queue.enqueue({ method: 'PUT', path: 't/7', body: {},
+          metadata: { moduleId: 'other', description: 't/7', entityType: 'thing', entityId: 't', supersedes: true } }));
+        ids.push(await s.enqueue('PUT', 't/8', 't'));
+      } finally {
+        Date.now = realNow;
+      }
+      const all = await s.queue.getAll();
+      check(`writes queued in one millisecond read back in the order queued (${all.map((a) => a.path).join()})`,
+        all.map((a) => a.id).join() === ids.join());
+      check('and their timestamps strictly increase',
+        all.every((a, i) => i === 0 || a.timestamp > all[i - 1].timestamp));
+      // The superseding write started a sync of its own, so this one may only ask for another: wait for the sends.
+      await s.mgr.sync();
+      for (let waited = 0; s.api.sent.length < ids.length && waited < 3000; waited += 20) await new Promise((r) => setTimeout(r, 20));
+      check(`and are sent in that order (sent: ${s.api.sent.join(', ')})`,
+        s.api.sent.join() === ids.map((_, i) => `PUT t/${i + 1}`).join());
+    }
 
     // ── 5. retry(): a dead action goes back in line with a fresh schedule and the full budget ──
     {

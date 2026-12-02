@@ -1851,11 +1851,16 @@ try {
       /^To do: Task A, 1 of 2\. Arrow keys move between cards\./.test(await boardDescription()));
     await page.evaluate(() => document.getElementById('kb-before').focus());
     await page.keyboard.press('Tab'); await settle();
-    check(`TASK-1029: Tab into the board posts nothing live: the description carries the place (live "${await kbLive()}")`,
+    check(`TASK-1029: Tab into the board posts nothing live at once: the focus speech goes first (live "${await kbLive()}")`,
       (await kbLive()) === '');
+    // Narrator reads the card and not the description (the user's test), so the board and its keys follow, live and
+    // without the card; NVDA did not read that late text (measured), so it hears them once, from the description.
+    await new Promise((r) => setTimeout(r, 650));
+    check(`TASK-1029: then the board and its keys are announced, without the card (live "${await kbLive()}")`,
+      /^Kanban board\. Arrow keys move between cards\./.test(await kbLive()) && !(await kbLive()).includes('Task A'));
     await page.keyboard.press('ArrowDown'); await settle();
-    check(`TASK-1029: ↓ within a column says no place: the screen reader reads the card itself (live "${await kbLive()}")`,
-      (await kbLive()) === '');
+    check(`TASK-1029: ↓ within a column says no place: the screen reader reads the card itself (live "${(await kbLive()).slice(0, 30)}")`,
+      !(await kbLive()).includes('Task D'));
     check(`TASK-1029: the description follows the tab stop (${await boardDescription()})`,
       (await boardDescription()).startsWith('To do: Task D, 2 of 2.'));
     await page.keyboard.press('ArrowRight'); await settle();

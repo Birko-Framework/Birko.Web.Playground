@@ -1696,6 +1696,23 @@ try {
     check(`TASK-955: ...and the board is one tab stop: the next Tab leaves it (focus ${await kbFocus()})`, (await kbFocus()) === 'kb-after');
     await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift');
     check(`TASK-955: Shift+Tab comes back to the card (focus ${await kbFocus()})`, (await kbFocus()) === 'card:A');
+    // TASK-1029: in browse / scan mode NVDA and Narrator kept Space and the arrows, so the board's keys never arrived. As
+    // role="application" the board puts them in focus mode when focus enters it. Read from the browser's accessibility
+    // tree (what a screen reader is handed), not only the attributes, so a name or description that does not resolve fails.
+    const boardAx = async () => {
+      const board = await page.evaluateHandle(() => document.getElementById('kb-board').shadowRoot.querySelector('.board'));
+      const node = await page.accessibility.snapshot({ root: board, interestingOnly: false });
+      return { role: node?.role, name: node?.name, description: node?.description ?? '' };
+    };
+    const ax = await boardAx();
+    check(`TASK-1029: the board is an application, named, with its keys described (${JSON.stringify(ax)})`,
+      ax.role === 'application' && ax.name === 'Kanban board' && ax.description.startsWith('Arrow keys move between cards.'));
+    await page.evaluate(() => document.getElementById('kb-board').setAttribute('disabled', ''));
+    const disabledAx = await boardAx();
+    await page.evaluate(() => document.getElementById('kb-board').removeAttribute('disabled'));
+    check(`TASK-1029: a disabled board takes no keys, so it stays a browsable group (${JSON.stringify(disabledAx)})`,
+      disabledAx.role === 'group' && disabledAx.name === 'Kanban board' && disabledAx.description === '');
+    await page.evaluate(() => document.getElementById('kb-board').shadowRoot.querySelector('.card[data-card-id="A"]').focus());
     // Without a pick-up, → moves focus to the next column as ← already moved it to the previous one (it did nothing).
     await page.keyboard.press('ArrowRight');
     check(`TASK-955: → moves focus to the next column's card (focus ${await kbFocus()})`, (await kbFocus()) === 'card:B');

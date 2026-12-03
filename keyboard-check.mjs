@@ -808,6 +808,36 @@ try {
   check(`a menu-only command cannot be added (${(await qatState()).menu})`, (await qatState()).menu === null);
   await page.keyboard.press('Escape');
 
+  // Birko TASK-1056: Linux and macOS fire contextmenu on the right button going DOWN (Windows on it coming up). The menu
+  // then opened while the button was still held, and the button's release closed it again: a press that starts and ends
+  // outside an auto popover light-dismisses it. On GitHub's ubuntu runner this check's right-click steps failed 20 of 20.
+  // Played here in that order on any OS: a real right press, a contextmenu with the button held, a real release; the
+  // browser's own contextmenu after the release is held back, so only the Linux order is seen.
+  {
+    await page.evaluate(() => {
+      window.__kbBlockCtx = (e) => { if (e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); } };
+      window.addEventListener('contextmenu', window.__kbBlockCtx, true);
+    });
+    const at = await page.evaluate(() => {
+      const r = document.getElementById('kb-ribbon').shadowRoot.querySelector('.ribbon-panel-inner .ribbon-item[data-item="bold"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down({ button: 'right' });
+    await page.evaluate(({ x, y }) => {
+      const el = document.getElementById('kb-ribbon').shadowRoot.querySelector('.ribbon-panel-inner .ribbon-item[data-item="bold"]');
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, button: 2, buttons: 2 }));
+    }, at);
+    await page.mouse.up({ button: 'right' });
+    await pause(120);
+    q = await qatState();
+    check(`Linux / macOS order (contextmenu on the press): the menu is still open after the release (${q.menu}, ${q.focus})`,
+      JSON.stringify(q.menu) === '["Add to Quick Access Toolbar"]' && q.focus === 'Add to Quick Access Toolbar');
+    await page.evaluate(() => window.removeEventListener('contextmenu', window.__kbBlockCtx, true));
+    await page.keyboard.press('Escape');
+    await pause();
+  }
+
   // Toggle commands keep their state in the toolbar too.
   await clickAt('.ribbon-panel-inner .ribbon-item[data-item="bold"]', { button: 'right' });
   await pause();

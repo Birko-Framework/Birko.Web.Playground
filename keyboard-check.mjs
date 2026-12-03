@@ -32,6 +32,10 @@ const check = (name, ok) => { results.push({ name, ok }); console.log(`${ok ? 'P
 const browser = await launchBrowser({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] });
 try {
   const page = await browser.newPage();
+  // PG_CPU_THROTTLE=4 runs four times slower, to make a race a fast machine wins show up (as on CI's runner).
+  if (Number(process.env.PG_CPU_THROTTLE) > 1) {
+    await (await page.createCDPSession()).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PG_CPU_THROTTLE) });
+  }
   // ?kb=1 loads the fixtures only this script needs (TASK-545's toast manager on window and an undo-mode page).
   await page.goto(`${url}?kb=1`, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => !!window.__kbToast && !!customElements.get('ud-kb-page') && !!customElements.get('ud-kb-rows-page'));
@@ -221,7 +225,17 @@ try {
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
     return el ? `${el.tagName.toLowerCase()}${el.dataset?.id ? `[data-id=${el.dataset.id}]` : ''}` : 'none';
   });
-  for (let i = 0; i < 20 && (await focusedAfterUndo()) === 'body'; i++) await new Promise((r) => setTimeout(r, 50));
+  // Settled = neither <body> nor still in the toast. The restore is async (request, reload, then the focus a frame later),
+  // so right after the row comes back focus can still be on the old toast's Undo: on GitHub's runner this read "button"
+  // (Birko TASK-1056's CI run), and here it did too, unthrottled, while throttled runs passed. Read once it has moved.
+  const inToastOrBody = () => page.evaluate(() => {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    if (!el || el === document.body) return true;
+    for (let n = el; n; n = n.getRootNode().host) if (n.closest?.('b-toast-item')) return true;
+    return false;
+  });
+  for (let i = 0; i < 60 && (await inToastOrBody()); i++) await new Promise((r) => setTimeout(r, 50));
   const pageFocus = await focusedAfterUndo();
   check(`after Undo, focus is on the page, not <body> (${pageFocus})`, pageFocus === 'ud-kb-page');
 
@@ -253,7 +267,8 @@ try {
   check("rows page: the keyboard delete moved focus to Undo", await focusedIsAction());
   await page.keyboard.press('Enter');
   for (let i = 0; i < 50 && !(await rowsPageText()).includes('Bravo'); i++) await new Promise((r) => setTimeout(r, 50));
-  for (let i = 0; i < 20 && (await focusedAfterUndo()) !== 'tr[data-id=b]'; i++) await new Promise((r) => setTimeout(r, 50));
+  // Up to 3 s: the restore's reload and the focus a frame after it took longer than the old 1 s on a busy machine.
+  for (let i = 0; i < 60 && (await focusedAfterUndo()) !== 'tr[data-id=b]'; i++) await new Promise((r) => setTimeout(r, 50));
   check(`after Undo, focus is on the restored row (${await focusedAfterUndo()})`, (await focusedAfterUndo()) === 'tr[data-id=b]');
   await page.keyboard.press('ArrowUp');
   check(`…and the arrow keys carry on from it (${await focusedAfterUndo()})`, (await focusedAfterUndo()) === 'tr[data-id=a]');

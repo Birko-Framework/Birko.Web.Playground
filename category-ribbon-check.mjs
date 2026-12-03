@@ -29,7 +29,8 @@ const results = [];
 const check = (name, ok) => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const browser = await launchBrowser({ headless: true });
+// --no-sandbox as every other check passes it: Ubuntu's runner refuses Chrome's sandbox (Birko TASK-1030, 20 of 20).
+const browser = await launchBrowser({ headless: true, args: ['--no-sandbox'] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 800 });
 const errors = [];

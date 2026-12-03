@@ -247,6 +247,70 @@ void (async () => {
     check('hover mode: still named and a tab stop', rot()!.getAttribute('aria-label') === 'Stop automatic slide show' && rot()!.tabIndex === 0);
     host.innerHTML = '';
 
+    // ── TASK-1057: opt-ins for a band of many cards; defaults unchanged ──
+    {
+      // no-dots: no dot row; the arrows, the index and the status still work.
+      let b = await mount('no-dots per-view="3"', 10);
+      check(`no-dots: no dot row (${b.dots().length}), arrows still there`, b.dots().length === 0 && !b.sr.querySelector('.dots') && !!b.nextBtn());
+      b.nextBtn()!.click();
+      check(`no-dots: next still moves one slide by default (${b.el.index})`, b.el.index === 1);
+
+      // no-arrows: no arrows; the dots move it. With no-dots too, the dots stay: a keyboard must always be able to move it.
+      b = await mount('no-arrows per-view="3"', 10);
+      check(`no-arrows: no arrows (${b.sr.querySelectorAll('.arrow').length}), the dots stay (${b.dots().length})`,
+        !b.prevBtn() && !b.nextBtn() && b.dots().length === 8);
+      b.dots()[4].click();
+      check(`no-arrows: a dot still moves it (${b.el.index})`, b.el.index === 4);
+      b = await mount('no-arrows no-dots per-view="3"', 10);
+      check(`no-arrows with no-dots: the dots stay so a keyboard can move it (${b.dots().length} dots, ${b.sr.querySelectorAll('.arrow').length} arrows)`,
+        b.dots().length === 8 && !b.prevBtn());
+      b = await mount('no-arrows arrows="beside" per-view="3"', 10);
+      check(`no-arrows with arrows=beside: the band takes the full width (${b.vp.getBoundingClientRect().width.toFixed(0)} of ${b.el.getBoundingClientRect().width.toFixed(0)})`,
+        Math.abs(b.vp.getBoundingClientRect().width - b.el.getBoundingClientRect().width) < 1);
+
+      // step="page": by the slides in view; the last step ends on the last full view (10 slides, 3 in view: 0, 3, 6, 7).
+      b = await mount('step="page" per-view="3"', 10);
+      check(`step=page: a dot per page and one for the last full view (${b.dots().map((d) => d.dataset.index).join()})`,
+        b.dots().map((d) => d.dataset.index).join() === '0,3,6,7');
+      check(`step=page: the dots are named as pages ("${b.dots()[1].getAttribute('aria-label')}")`, b.dots()[1].getAttribute('aria-label') === 'Page 2');
+      b.nextBtn()!.click();
+      check(`step=page: next moves by the three in view (${b.el.index})`, b.el.index === 3 && await waitFor(() => b.aligned(3)));
+      check(`step=page: said as the range in view ("${b.status()}")`, b.status() === 'Slides 4 to 6 of 10');
+      check(`step=page: the page's dot is current (${b.dots().map((d) => d.getAttribute('aria-current')).join()})`,
+        b.dots()[1].getAttribute('aria-current') === 'true');
+      b.nextBtn()!.click();
+      b.nextBtn()!.click();
+      check(`step=page: the last step ends on the last full view, not past it (${b.el.index})`, b.el.index === 7 && b.nextBtn()!.disabled);
+      check(`…and its dot is current (${b.dots().map((d) => d.getAttribute('aria-current')).join()})`, b.dots()[3].getAttribute('aria-current') === 'true');
+      check(`…with every slide of the last view reachable (${inertMap(b.slides)})`, inertMap(b.slides) === 'iiiiiiivvv');
+      b.prevBtn()!.click();
+      check(`step=page: previous moves back three (${b.el.index})`, b.el.index === 4);
+      check(`…between page starts the page it falls in is current (${b.dots().map((d) => d.getAttribute('aria-current')).join()})`,
+        b.dots()[1].getAttribute('aria-current') === 'true');
+      b.dots()[2].click();
+      check(`step=page: a page dot goes to its page (${b.el.index})`, b.el.index === 6);
+      b = await mount('step="1" per-view="3"', 10);
+      b.nextBtn()!.click();
+      check(`step="1" is today's behaviour: one slide (${b.el.index}), a dot per position (${b.dots().length})`, b.el.index === 1 && b.dots().length === 8);
+
+      // arrows="beside": their own space at the two ends, none over a slide; reading order matches what is drawn.
+      b = await mount('arrows="beside" per-view="3"', 10);
+      const vr = b.vp.getBoundingClientRect();
+      const pr = b.prevBtn()!.getBoundingClientRect();
+      const nr = b.nextBtn()!.getBoundingClientRect();
+      check(`arrows=beside: the arrows sit outside the viewport (${pr.right.toFixed(0)} <= ${vr.left.toFixed(0)}, ${nr.left.toFixed(0)} >= ${vr.right.toFixed(0)})`,
+        pr.right <= vr.left + 0.5 && nr.left >= vr.right - 0.5);
+      const order = Array.from(b.sr.querySelector('.stage')!.children).map((c) => c.className.split(' ').find((k) => k === 'prev' || k === 'next' || k === 'viewport'));
+      check(`arrows=beside: in reading order around the viewport (${order.join()})`, order.join() === 'prev,viewport,next');
+      b = await mount('per-view="3"', 10);
+      const vr2 = b.vp.getBoundingClientRect();
+      const pr2 = b.prevBtn()!.getBoundingClientRect();
+      check(`default: the arrows still sit over the viewport (${pr2.left.toFixed(0)} >= ${vr2.left.toFixed(0)})`, pr2.left >= vr2.left - 0.5);
+      check(`the arrows are CSS parts (${b.prevBtn()!.getAttribute('part')} / ${b.nextBtn()!.getAttribute('part')})`,
+        b.prevBtn()!.getAttribute('part') === 'arrow prev' && b.nextBtn()!.getAttribute('part') === 'arrow next');
+      host.innerHTML = '';
+    }
+
     // ── reduced motion: autoplay never starts ──
     const realMatchMedia = window.matchMedia;
     window.matchMedia = ((q: string) => (q.includes('prefers-reduced-motion')

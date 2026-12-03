@@ -563,6 +563,12 @@ const DISABLED: ControlDef = { label: 'disabled', attr: 'disabled', options: [''
 const BARE: ControlDef = { label: 'bare', attr: 'bare', options: ['', 'bare'] };
 // TASK-550 — opt-in: a click on the empty space around the zoomed image closes it.
 const ZOOM_CLOSE_OUTSIDE: ControlDef = { label: 'zoom-close-outside', attr: 'zoom-close-outside', options: ['', 'zoom-close-outside'] };
+// Birko TASK-1057: a band of many cards — the slides in view, paging by them, arrows beside the band, no dots.
+const CAROUSEL_PER_VIEW: ControlDef = { label: 'per-view', attr: 'per-view', options: ['', '2', '3'] };
+const CAROUSEL_STEP: ControlDef = { label: 'step', attr: 'step', options: ['', 'page'] };
+const CAROUSEL_ARROWS: ControlDef = { label: 'arrows', attr: 'arrows', options: ['', 'beside'] };
+const CAROUSEL_NO_DOTS: ControlDef = { label: 'no-dots', attr: 'no-dots', options: ['', 'no-dots'] };
+const CAROUSEL_NO_ARROWS: ControlDef = { label: 'no-arrows', attr: 'no-arrows', options: ['', 'no-arrows'] };
 const PROGRESS_TYPE: ControlDef = { label: 'type', attr: 'type', options: ['linear', 'circular'] };
 // Overlay width ladder — flip before hitting the launch button. b-modal adds `full`
 // (viewport minus --b-modal-full-inset, both axes) for editor surfaces; b-drawer has no `full`.
@@ -620,6 +626,9 @@ const searchFabrics = (q: string) => new Promise<typeof FABRICS>((r) => setTimeo
 // Full catalogue (kept in sync with Birko.Web.Components). reportMissing() warns about any
 // tag here that didn't register; a registered component absent from this list is a gap to fill.
 // TASK-1055: enough photos that the thumbnail strip overflows a card, so its ‹ › buttons show.
+// TASK-1057: ten slides, so per-view 3 with step=page has pages to move between.
+const carouselMoreSlides = (): string => [6, 7, 8, 9, 10]
+  .map((n) => `<div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:${n % 2 ? 'var(--b-bg-tertiary)' : 'var(--b-bg-secondary)'};color:var(--b-text)">Slide ${n}</div>`).join('');
 const galleryMorePhotos = (): string => ['#c6e2f4', '#d4f4c6', '#f4ecc6', '#e2c6f4', '#f4c6d8', '#c6f4ee']
   .map((fill, i) => `<img alt="Photo ${i + 5}" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='600' height='600'><rect width='600' height='600' fill='${fill}'/><circle cx='300' cy='300' r='170' fill='#ffffff88'/><text x='40' y='90' font-size='64' font-family='sans-serif'>Photo ${i + 5}</text></svg>`)}">`).join('');
 const CATALOGUE: ComponentDef[] = [
@@ -673,7 +682,8 @@ const CATALOGUE: ComponentDef[] = [
   // ── layout ──
   { tag: 'b-button-group', label: 'Button group', category: 'layout', render: () => '<b-button>One</b-button><b-button>Two</b-button><b-button>Three</b-button>' },
   { tag: 'b-carousel', label: 'Carousel', category: 'layout', attrs: { label: 'Featured', loop: '' },
-    render: () => '<div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-tertiary);color:var(--b-text)">Slide 1</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-color-primary-light, var(--b-bg-tertiary));color:var(--b-text)">Slide 2</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-secondary);color:var(--b-text)">Slide 3</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-tertiary);color:var(--b-text)">Slide 4</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-secondary);color:var(--b-text)">Slide 5</div>',
+    controls: [CAROUSEL_PER_VIEW, CAROUSEL_STEP, CAROUSEL_ARROWS, CAROUSEL_NO_DOTS, CAROUSEL_NO_ARROWS],
+    render: () => '<div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-tertiary);color:var(--b-text)">Slide 1</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-color-primary-light, var(--b-bg-tertiary));color:var(--b-text)">Slide 2</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-secondary);color:var(--b-text)">Slide 3</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-tertiary);color:var(--b-text)">Slide 4</div><div style="display:grid;place-items:center;height:8rem;border-radius:var(--b-radius);background:var(--b-bg-secondary);color:var(--b-text)">Slide 5</div>' + carouselMoreSlides(),
     note: 'Slotted light-DOM slides; arrows, dots, swipe and mouse drag; off-screen slides inert. Add per-view="2" or set --b-carousel-per-view in CSS; autoplay="5000" adds a stop/start control and never runs under reduced motion (TASK-549).' },
   { tag: 'b-gallery', label: 'Gallery', category: 'layout', attrs: { label: 'Product images' }, controls: [ZOOM_CLOSE_OUTSIDE],
     render: () => '<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22%23f4d9c6%22/%3E%3Ctext%20x%3D%2240%22%20y%3D%22100%22%20font-size%3D%2272%22%20font-family%3D%22sans-serif%22%3ENatural%3C/text%3E%3C/svg%3E" alt="Linen, natural"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22%23c6d9f4%22/%3E%3Ctext%20x%3D%2240%22%20y%3D%22100%22%20font-size%3D%2272%22%20font-family%3D%22sans-serif%22%3EBlue%3C/text%3E%3C/svg%3E" alt="Linen, blue"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22%23c6f4d9%22/%3E%3Ctext%20x%3D%2240%22%20y%3D%22100%22%20font-size%3D%2272%22%20font-family%3D%22sans-serif%22%3ESage%3C/text%3E%3C/svg%3E" alt="Linen, sage"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22%23e0e0e0%22/%3E%3Ctext%20x%3D%2240%22%20y%3D%22100%22%20font-size%3D%2272%22%20font-family%3D%22sans-serif%22%3EGrey%3C/text%3E%3C/svg%3E" alt="Linen, grey">' + galleryMorePhotos(),

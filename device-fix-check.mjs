@@ -576,6 +576,61 @@ check(`b-segmented clears 44px in WIDTH under pointer:coarse — the "All" case 
 check(`b-segmented stays dense under pointer:fine — the rule is coarse-only (${segFine.map((b) => `${b.w}x${b.h}`).join(' ')})`,
   worst(segFine, 'h') < 43.5);
 
+// ── 6b. Every touch floor reads --b-touch-target: unset unchanged, set honoured, 0px declined (Birko TASK-139) ──
+// The owner's rule for the catalogue: a component floors its own tap targets under a coarse pointer, always through
+// that one token, and declining it gives back the component's desktop size, never nothing. Each floored element is
+// measured on a fine pointer (its desktop size), then coarse with the token unset, 48px, 0px on :root, and 0px on the
+// component alone. b-time's stepper sits in a closed panel, so its button's computed min-height is read instead.
+const FLOORS = {
+  segmented: { tag: 'b-segmented', sel: 'button', setup: (el) => el.setOptions([{ value: 'a', label: 'All' }, { value: 'b', label: '30 days' }]) },
+  rating: { tag: 'b-rating', sel: '.stars:not(.readonly) .star', attrs: { label: 'Rate' } },
+  stepper: { tag: 'b-qty-stepper', sel: '.step', attrs: { label: 'Qty' } },
+  roundBtn: { tag: 'b-carousel', sel: '.round-btn.arrow', html: '<div>1</div><div>2</div>' },
+  timeBtn: { tag: 'b-time', sel: '.ts-btn', computed: true, attrs: { label: 'At' } },
+};
+const measureFloors = async (pointer, rootToken, ownToken) => {
+  await emulatePointer(pointer);
+  return page.evaluate(async (floors, rootToken, ownToken) => {
+    document.documentElement.style.removeProperty('--b-touch-target');
+    if (rootToken) document.documentElement.style.setProperty('--b-touch-target', rootToken);
+    const out = {};
+    for (const [name, f] of Object.entries(floors)) {
+      const el = document.createElement(f.tag);
+      for (const [k, v] of Object.entries(f.attrs ?? {})) el.setAttribute(k, v);
+      if (f.html) el.innerHTML = f.html;
+      if (ownToken) el.style.setProperty('--b-touch-target', ownToken);
+      document.body.appendChild(el);
+      if (f.setup) new Function('el', `(${f.setup})(el)`)(el);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const node = el.shadowRoot.querySelector(f.sel);
+      if (!node) { out[name] = { missing: true }; el.remove(); continue; }
+      if (f.computed) {
+        out[name] = { h: parseFloat(getComputedStyle(node).minHeight) || 0, w: null, font: null };
+      } else {
+        const r = node.getBoundingClientRect();
+        out[name] = { h: Math.round(r.height * 10) / 10, w: Math.round(r.width * 10) / 10, font: parseFloat(getComputedStyle(node).fontSize) };
+      }
+      el.remove();
+    }
+    document.documentElement.style.removeProperty('--b-touch-target');
+    return out;
+  }, Object.fromEntries(Object.entries(FLOORS).map(([k, f]) => [k, { ...f, setup: f.setup ? String(f.setup) : null }])), rootToken, ownToken);
+};
+const floorFine = await measureFloors('fine');
+const floorCoarse = await measureFloors('coarse');
+const floor48 = await measureFloors('coarse', '48px');
+const floorOffRoot = await measureFloors('coarse', '0px');
+const floorOffOwn = await measureFloors('coarse', null, '0px');
+for (const name of Object.keys(FLOORS)) {
+  const show = (m) => m.missing ? 'missing' : `${m.w ?? '-'}x${m.h}${m.font ? ` ${m.font}px` : ''}`;
+  check(`${name}: measured (fine ${show(floorFine[name])}, coarse ${show(floorCoarse[name])})`, !floorFine[name].missing && !floorCoarse[name].missing);
+  check(`${name}: unset, the touch floor is unchanged — at least 44px (${floorCoarse[name].h})`, floorCoarse[name].h >= 43.5);
+  check(`${name}: --b-touch-target: 48px is honoured (${floor48[name].h})`, floor48[name].h >= 47.5);
+  const same = (a, b) => Math.abs(a.h - b.h) <= 0.5 && (a.w === null || Math.abs(a.w - b.w) <= 0.5) && (a.font === null || a.font === b.font);
+  check(`${name}: 0px on :root declines it — the desktop size (${show(floorOffRoot[name])} vs fine ${show(floorFine[name])})`, same(floorOffRoot[name], floorFine[name]));
+  check(`${name}: 0px on the component alone declines it too (${show(floorOffOwn[name])})`, same(floorOffOwn[name], floorFine[name]));
+}
+
 // ── 7. EVERY text-entry control in the catalogue clears the iOS 16px floor ────────────────────────────
 // This is the sweep TASK-126 asked for, and the reason it is a sweep rather than another patch: iOS zooming
 // a focused sub-16px control has now been fixed FOUR times in this library and its consumers — TASK-050 added
@@ -729,6 +784,118 @@ const zDesk = await galleryZoom({ width: 1280, height: 800 });
 check(`gallery zoom on a desktop is a framed panel with backdrop around it (${Math.round(zDesk.width)}x${Math.round(zDesk.height)} at ${Math.round(zDesk.left)},${Math.round(zDesk.top)} of ${zDesk.vw}x${zDesk.vh})`,
   zDesk.open && zDesk.width < zDesk.vw * 0.95 && zDesk.height < zDesk.vh * 0.95 && zDesk.left > 0 && zDesk.top > 0);
 check('…and a click on the backdrop closes it', zDesk.openAfter === false);
+
+// ── b-gallery with a real mouse: the strip's ‹ › buttons and dragging a magnified photo (TASK-1055) ──────────
+// gallery-smoke drives these with synthetic pointer events; this is the browser's own input, which is what a
+// shopper's mouse produces (pointer capture, the click after a drag, text selection).
+{
+  await load('light', { width: 1280, height: 800 });
+  const pt = await page.evaluate(async () => {
+    const g = document.createElement('b-gallery');
+    g.style.cssText = 'display:block;width:30rem';
+    // Square photos: magnified to twice the pane's width, a square is taller than the pane too, so both directions pan.
+    const square = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#fca"/></svg>');
+    g.innerHTML = Array.from({ length: 14 }, (_, i) => `<img alt="Photo ${i + 1}" src="${square}">`).join('');
+    document.body.prepend(g);
+    await new Promise((r) => setTimeout(r, 150));
+    const b = g.shadowRoot.querySelector('.strip-next').getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  });
+  await page.mouse.click(pt.x, pt.y);
+  await new Promise((r) => setTimeout(r, 700));
+  const strip = await page.evaluate(() => {
+    const g = document.querySelector('b-gallery');
+    const s = g.shadowRoot.querySelector('.thumbs');
+    return { left: s.scrollLeft, width: s.clientWidth, index: g.index, prevDisabled: g.shadowRoot.querySelector('.strip-prev').disabled };
+  });
+  check(`a real click on the strip's next button scrolls it about a width (${Math.round(strip.left)} of ${strip.width}) and keeps the image`,
+    strip.left > strip.width * 0.5 && strip.index === 0 && !strip.prevDisabled);
+
+  const z = await page.evaluate(async () => {
+    const g = document.querySelector('b-gallery');
+    g.openZoom();
+    await new Promise((r) => setTimeout(r, 200));
+    const p = g.shadowRoot.querySelector('.zoom-pane').getBoundingClientRect();
+    return { x: p.left + p.width / 2, y: p.top + p.height / 2 };
+  });
+  await page.mouse.click(z.x, z.y);   // a click without movement magnifies
+  await new Promise((r) => setTimeout(r, 100));
+  const before = await page.evaluate(() => {
+    const pane = document.querySelector('b-gallery').shadowRoot.querySelector('.zoom-pane');
+    return { magnified: pane.classList.contains('magnified'), left: pane.scrollLeft, top: pane.scrollTop };
+  });
+  await page.mouse.move(z.x, z.y);
+  await page.mouse.down();
+  await page.mouse.move(z.x - 30, z.y - 20, { steps: 4 });
+  await page.mouse.move(z.x - 60, z.y - 40, { steps: 4 });
+  await page.mouse.up();
+  await new Promise((r) => setTimeout(r, 100));
+  const after = await page.evaluate(() => {
+    const g = document.querySelector('b-gallery');
+    const pane = g.shadowRoot.querySelector('.zoom-pane');
+    const out = { magnified: pane.classList.contains('magnified'), dragging: pane.classList.contains('dragging'),
+      left: pane.scrollLeft, top: pane.scrollTop, selection: String(document.getSelection() ?? '') };
+    g.closeZoom(); g.remove();
+    return out;
+  });
+  check(`a real click magnifies the zoomed photo (${before.magnified})`, before.magnified);
+  check(`a real mouse drag moves it by the drag (${before.left},${before.top} → ${after.left},${after.top})`,
+    Math.abs(after.left - before.left - 60) <= 2 && Math.abs(after.top - before.top - 40) <= 2);
+  check(`…without toggling the magnification or selecting text ("${after.selection}")`, after.magnified && !after.dragging && after.selection === '');
+}
+
+// ── b-gallery by touch on a phone: the strip still swipes, and a magnified zoom still pans (TASK-1055) ───────
+// Both are the browser's own scrolling, which hiding the scrollbars must not take away; driven by real touch input.
+{
+  await load('light', { width: 390, height: 844, isMobile: true, hasTouch: true });
+  const swipe = async (from, to) => {
+    await page.touchscreen.touchStart(from.x, from.y);
+    for (let i = 1; i <= 8; i++) await page.touchscreen.touchMove(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8);
+    await page.touchscreen.touchEnd();
+    await new Promise((r) => setTimeout(r, 400));
+  };
+  // 30 photos: even as dots, a phone-width strip overflows, so there is something to swipe.
+  const at = await page.evaluate(async () => {
+    const square = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#acf"/></svg>');
+    const g = document.createElement('b-gallery');
+    g.style.cssText = 'display:block;width:340px';
+    g.innerHTML = Array.from({ length: 30 }, (_, i) => `<img alt="Photo ${i + 1}" src="${square}">`).join('');
+    document.body.prepend(g);
+    await new Promise((r) => setTimeout(r, 200));
+    const s = g.shadowRoot.querySelector('.thumbs').getBoundingClientRect();
+    return { x: s.left + s.width * 0.8, y: s.top + s.height / 2, toX: s.left + s.width * 0.2 };
+  });
+  await swipe({ x: at.x, y: at.y }, { x: at.toX, y: at.y });
+  const stripAfter = await page.evaluate(() => {
+    const g = document.querySelector('b-gallery');
+    return { left: g.shadowRoot.querySelector('.thumbs').scrollLeft, index: g.index, prevShown: !g.shadowRoot.querySelector('.strip-prev').hidden };
+  });
+  check(`on a phone a finger swipes the strip (scrolled ${Math.round(stripAfter.left)}px, image ${stripAfter.index})`, stripAfter.left > 20 && stripAfter.prevShown);
+
+  const pane = await page.evaluate(async () => {
+    const g = document.querySelector('b-gallery');
+    g.openZoom();
+    await new Promise((r) => setTimeout(r, 200));
+    const p = g.shadowRoot.querySelector('.zoom-pane');
+    const img = p.querySelector('.zoom-img').getBoundingClientRect();
+    p.querySelector('.zoom-img').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: img.left + img.width / 2, clientY: img.top + img.height / 2 }));
+    await new Promise((r) => setTimeout(r, 100));
+    const b = p.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2, left: p.scrollLeft, top: p.scrollTop, magnified: p.classList.contains('magnified') };
+  });
+  // Sideways: on a tall phone a square photo at twice the width is no taller than the pane, so only that way pans, and
+  // Chrome locks a touch scroll to its main direction (a diagonal swipe that is mostly vertical moved nothing).
+  await swipe({ x: pane.x + 120, y: pane.y + 10 }, { x: pane.x - 120, y: pane.y - 10 });
+  const panned = await page.evaluate(() => {
+    const g = document.querySelector('b-gallery');
+    const p = g.shadowRoot.querySelector('.zoom-pane');
+    const out = { left: p.scrollLeft, top: p.scrollTop, magnified: p.classList.contains('magnified') };
+    g.closeZoom(); g.remove();
+    return out;
+  });
+  check(`on a phone a finger pans the magnified zoom (${Math.round(pane.left)},${Math.round(pane.top)} → ${Math.round(panned.left)},${Math.round(panned.top)})`,
+    pane.magnified && panned.magnified && panned.left > pane.left + 20);
+}
 
 // ── b-kanban stacked at phone width (TASK-950, FEATURE-022 D6/D20) ───────────────────────────────────────────
 // A board that opts in with stackBelow stacks on a 390px phone, in light and dark: one column per row and nothing

@@ -200,6 +200,115 @@ void (async () => {
     p.el.append(extra);
     await sleep(60);
     check(`an added image adds a thumbnail (${p.thumbs().length})`, p.thumbs().length === 4 && p.thumbs()[3].getAttribute('aria-label') === 'Linen, grey');
+
+    // ── TASK-1055: the thumbnail strip scrolls between its own ‹ › buttons, with no scrollbar ──
+    {
+      const strip = () => p.sr.querySelector<HTMLElement>('.thumbs')!;
+      const sPrev = () => p.sr.querySelector<HTMLButtonElement>('.strip-prev')!;
+      const sNext = () => p.sr.querySelector<HTMLButtonElement>('.strip-next')!;
+      check(`the strip shows no scrollbar (scrollbar-width ${getComputedStyle(strip()).scrollbarWidth})`, getComputedStyle(strip()).scrollbarWidth === 'none');
+      check('four thumbnails that fit: no strip buttons', sPrev().hidden && sNext().hidden && getComputedStyle(sNext()).display === 'none');
+      for (let i = 0; i < 10; i++) {
+        const more = document.createElement('img');
+        more.src = svg(`hsl(${i * 36} 70% 80%)`, `P${i}`);
+        more.alt = `Photo ${i + 5}`;
+        p.el.append(more);
+      }
+      await sleep(80);
+      check(`fourteen thumbnails overflow: both buttons shown (${strip().scrollWidth} > ${strip().clientWidth})`,
+        strip().scrollWidth > strip().clientWidth && !sPrev().hidden && !sNext().hidden);
+      check(`named "${sPrev().getAttribute('aria-label')}" / "${sNext().getAttribute('aria-label')}"`,
+        sPrev().getAttribute('aria-label') === 'Previous photos' && sNext().getAttribute('aria-label') === 'Next photos');
+      check('at the start: previous disabled, next enabled', sPrev().disabled && !sNext().disabled);
+      const r = (b: HTMLElement) => b.getBoundingClientRect();
+      check('the buttons sit beside the strip, covering no thumbnail',
+        r(sPrev()).right <= r(strip()).left + 0.5 && r(sNext()).left >= r(strip()).right - 0.5);
+      const before = p.el.index;
+      sNext().click();
+      check(`next scrolls the strip by about its width (${strip().scrollLeft.toFixed(0)} of ${strip().clientWidth})`,
+        await waitFor(() => strip().scrollLeft > strip().clientWidth * 0.5));
+      check(`…and does not change the image (${p.el.index})`, p.el.index === before);
+      check('…previous is enabled once scrolled', await waitFor(() => !sPrev().disabled));
+      for (let i = 0; i < 6 && !sNext().disabled; i++) { sNext().click(); await sleep(400); }
+      check(`at the end: next disabled (${strip().scrollLeft.toFixed(0)} / ${strip().scrollWidth - strip().clientWidth})`, await waitFor(() => sNext().disabled && !sPrev().disabled));
+      strip().scrollLeft = 0;
+      check('a swipe or trackpad back to the start disables previous again', await waitFor(() => sPrev().disabled && !sNext().disabled));
+      host.style.width = '120rem';
+      check('a container wide enough for every thumbnail hides the buttons', await waitFor(() => sPrev().hidden && sNext().hidden));
+      host.style.width = '36rem';
+      await waitFor(() => !sNext().hidden);
+      // Found in the human test (Chrome): the fit was measured on the strip, which the shown buttons narrow, so once
+      // shown they stayed even when every thumbnail fit the row. Just wider than the thumbnails, but not by the buttons'
+      // room: they must go.
+      const content = strip().scrollWidth;
+      host.style.width = `calc(${content + 16}px + 2rem)`;
+      check(`thumbnails that fit the row but not the row less the buttons: the buttons go (${content}px of thumbnails)`,
+        await waitFor(() => sPrev().hidden && sNext().hidden && strip().scrollWidth <= strip().clientWidth + 1));
+      host.style.width = '15rem';
+      await waitFor(() => !sNext().hidden);
+      const firstDot = p.thumbs()[0].getBoundingClientRect().left;
+      check(`an overflowing row of dots keeps its first dot reachable (${firstDot.toFixed(0)} >= ${strip().getBoundingClientRect().left.toFixed(0)})`,
+        strip().scrollLeft === 0 && firstDot >= strip().getBoundingClientRect().left - 0.5);
+      host.style.width = '36rem';
+      await waitFor(() => !sNext().hidden);
+    }
+
+    // ── TASK-1055: the magnified zoom has no scrollbars; a mouse drags it, the arrow keys move it ──
+    {
+      p.el.show(0);
+      p.el.openZoom();
+      const d = p.dialog();
+      const pane = p.sr.querySelector<HTMLElement>('.zoom-pane')!;
+      const zimg = p.sr.querySelector<HTMLImageElement>('.zoom-img')!;
+      await waitFor(() => zimg.complete && zimg.naturalWidth > 0);
+      check(`the zoom pane shows no scrollbars (scrollbar-width ${getComputedStyle(pane).scrollbarWidth})`, getComputedStyle(pane).scrollbarWidth === 'none');
+      check(`the pane is focusable and named ("${pane.getAttribute('aria-label')}")`,
+        pane.tabIndex === 0 && pane.getAttribute('aria-label') === 'Enlarged photo. Enter magnifies it, the arrow keys move it.');
+      const ptr = (type: string, x: number, y: number) =>
+        pane.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
+      const r0 = pane.getBoundingClientRect();
+      const cx = r0.left + r0.width / 2;
+      const cy = r0.top + r0.height / 2;
+      // A press that does not move is a click: it magnifies, as before.
+      ptr('pointerdown', cx, cy); ptr('pointerup', cx, cy);
+      zimg.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: cx, clientY: cy }));
+      check('a click without movement magnifies', pane.classList.contains('magnified'));
+      check(`magnified, the photo shows the grab cursor (${getComputedStyle(zimg).cursor})`, getComputedStyle(zimg).cursor === 'grab');
+      pane.scrollLeft = 100;
+      pane.scrollTop = 100;
+      const left0 = pane.scrollLeft;
+      const top0 = pane.scrollTop;
+      ptr('pointerdown', cx, cy);
+      ptr('pointermove', cx - 40, cy - 30);
+      check(`while dragging the cursor is grabbing (${getComputedStyle(zimg).cursor}) and text is not selectable`,
+        pane.classList.contains('dragging') && getComputedStyle(zimg).cursor === 'grabbing' && getComputedStyle(pane).userSelect === 'none');
+      ptr('pointerup', cx - 40, cy - 30);
+      zimg.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: cx - 40, clientY: cy - 30 }));
+      check(`a mouse drag moves the photo (${left0}→${pane.scrollLeft}, ${top0}→${pane.scrollTop})`,
+        pane.scrollLeft === left0 + 40 && pane.scrollTop === top0 + 30);
+      check('…and the click that ends the drag does not toggle the magnification', pane.classList.contains('magnified') && !pane.classList.contains('dragging'));
+      // Two keys at once, as a quick → ↓ or a held key's repeats: each must move it (found in the human test, Chrome:
+      // a smooth scroll per key was cancelled by the next, so only the last key moved the photo).
+      const keyLeft = pane.scrollLeft;
+      const keyTop = pane.scrollTop;
+      // Read at once, not after a wait: headless Chrome does not animate a smooth scroll, so only an immediate read tells
+      // an instant step (each key's own move, which the next key cannot cancel) from a smooth one.
+      pane.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      const afterRight = pane.scrollLeft;
+      pane.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      check(`ArrowRight then ArrowUp at once both move it, each at once (${keyLeft}→${afterRight.toFixed(0)}→${pane.scrollLeft.toFixed(0)}, ${keyTop}→${pane.scrollTop.toFixed(0)})`,
+        afterRight > keyLeft + 5 && pane.scrollLeft === afterRight && pane.scrollTop < keyTop - 5);
+      const heldLeft = pane.scrollLeft;
+      for (let i = 0; i < 3; i++) pane.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true, repeat: i > 0 }));
+      check(`a held ArrowRight (three repeats) moves it three steps (${heldLeft}→${pane.scrollLeft.toFixed(0)}, step ${(pane.clientWidth * 0.1).toFixed(0)})`,
+        pane.scrollLeft - heldLeft >= pane.clientWidth * 0.1 * 3 - 2);
+      pane.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      check('Enter fits it again', !pane.classList.contains('magnified'));
+      pane.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+      check('Space magnifies it from the keyboard', pane.classList.contains('magnified'));
+      p.el.closeZoom();
+      check('the zoom closes as before', !d.open);
+    }
   } catch (e) {
     check(`unexpected throw: ${(e as Error).message}`, false);
   }

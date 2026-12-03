@@ -184,7 +184,10 @@ try {
   await new Promise((r) => setTimeout(r, 900));
   check('a hovered toast outlives its 400 ms duration', (await toastState()).present);
   await page.mouse.move(0, 0);
+  // At least the 1.6 s it always waited (the checks after it keep their timing), then until it is gone, up to 2.4 s more:
+  // under CPU throttling its exit took longer (TASK-1058).
   await new Promise((r) => setTimeout(r, 1600));
+  for (let i = 0; i < 48 && (await toastState()).present; i++) await new Promise((r) => setTimeout(r, 50));
   check('after the pointer leaves, it dismisses', !(await toastState()).present);
 
   // ── TASK-545: a keyboard-started undo-delete moves focus to Undo; Enter restores the row ──
@@ -1088,12 +1091,30 @@ try {
     layer.style.pointerEvents = '';
     return covered.length ? `covered ${covered.join('')} of ${all.length}` : `all ${all.length}`;
   });
+  // Birko TASK-1058: each key-tip step waits for the badge layer to change and then settle (the same reading twice, 60 ms
+  // apart; at most 3 s), not a fixed 80 ms. Under CPU throttling the next level's badges came later than that (after H at
+  // 4×, still the tab tips at 120 ms), so the next letter arrived mid-change and the steps after it failed.
+  const layerState = () => page.evaluate(() => {
+    const l = document.getElementById('kb-ribbon')?.shadowRoot?.querySelector('.ribbon-keytips');
+    if (!l) return 'none';
+    return l.matches(':popover-open') ? `open:${[...l.querySelectorAll('.ribbon-keytip')].map((t) => t.textContent).sort().join('')}` : 'closed';
+  });
+  const settleTips = async (before) => {
+    for (let i = 0; i < 100 && (await layerState()) === before; i++) await new Promise((r) => setTimeout(r, 30));
+    for (let i = 0, prev = await layerState(); i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 60));
+      const now = await layerState();
+      if (now === prev) break;
+      prev = now;
+    }
+  };
   const combo = async (mods = ['Alt', 'Meta']) => {
+    const before = await layerState();
     for (const m of mods) await page.keyboard.down(m);
     for (const m of [...mods].reverse()) await page.keyboard.up(m);
-    await new Promise((r) => setTimeout(r, 80));
+    await settleTips(before);
   };
-  const key = async (k) => { await page.keyboard.press(k); await new Promise((r) => setTimeout(r, 80)); };
+  const key = async (k) => { const before = await layerState(); await page.keyboard.press(k); await settleTips(before); };
   const last = async () => JSON.stringify((await page.evaluate(() => window.__kbClicks)).at(-1) ?? null);
   const active = () => page.evaluate(() => document.getElementById('kb-ribbon').getAttribute('active'));
 
@@ -1252,18 +1273,15 @@ try {
 
   // Key tips: it gets a letter.
   await page.click('#kb-before');
-  await page.keyboard.down('Alt'); await page.keyboard.down('Meta'); await page.keyboard.up('Meta'); await page.keyboard.up('Alt');
-  await wait2(80);
-  await page.keyboard.press('H');
-  await wait2(120);
+  await combo();
+  await key('H');
   const ltip = await page.evaluate(() => {
     const sr = document.getElementById('kb-ribbon').shadowRoot;
     const l = sr.querySelector('.ribbon-group[data-group="para"] > .ribbon-launcher').getBoundingClientRect();
     const t = [...sr.querySelectorAll('.ribbon-keytip')].find((k) => Math.abs(parseFloat(k.style.left) - l.right) < 2 && Math.abs(parseFloat(k.style.top) - l.bottom) < 2);
     return t?.textContent ?? '';
   });
-  if (ltip) await page.keyboard.press(ltip);
-  await wait2(80);
+  if (ltip) await key(ltip);
   ls = await lState();
   check(`the launcher has a key tip (${ltip}) that runs it`, !!ltip && ls.launches.at(-1)?.groupId === 'para');
 
@@ -1391,17 +1409,14 @@ try {
   // Key tips: the gallery's letters, a level for its grid.
   await mountG();
   await page.click('#kb-before');
-  await page.keyboard.down('Alt'); await page.keyboard.down('Meta'); await page.keyboard.up('Meta'); await page.keyboard.up('Alt');
-  await pauseG(80);
-  await page.keyboard.press('H');
-  await pauseG(120);
+  await combo();
+  await key('H');
   const expandTip = await page.evaluate(() => {
     const sr = document.getElementById('kb-ribbon').shadowRoot;
     const b = sr.querySelector('.ribbon-panel-inner [data-gallery-expand]').getBoundingClientRect();
     return [...sr.querySelectorAll('.ribbon-keytip')].find((k) => Math.abs(parseFloat(k.style.left) - b.right) < 2 && Math.abs(parseFloat(k.style.top) - b.bottom) < 2)?.textContent ?? '';
   });
-  if (expandTip) await page.keyboard.press(expandTip);
-  await pauseG(120);
+  if (expandTip) await key(expandTip);
   const gridTips = await page.evaluate(() => [...document.getElementById('kb-ribbon').shadowRoot.querySelectorAll('.ribbon-keytip')].length);
   check(`▾ has a key tip (${expandTip}) that opens the grid with a letter per tile (${gridTips})`, !!expandTip && (await gState()).grid && gridTips === 8);
   check(`the grid's tips are painted over the grid (${await tipsOnTop()})`, (await tipsOnTop()) === 'all 8');
@@ -1548,12 +1563,9 @@ try {
   await page.click('#kb-before');
 
   // Key tips: the box takes focus with its text selected.
-  await page.keyboard.down('Alt'); await page.keyboard.down('Meta'); await page.keyboard.up('Meta'); await page.keyboard.up('Alt');
-  await pauseF(80);
-  await page.keyboard.press('H');
-  await pauseF(120);
-  await page.keyboard.press('F');
-  await pauseF(80);
+  await combo();
+  await key('H');
+  await key('F');
   const kSel = await page.evaluate(() => {
     const c = document.getElementById('kb-ribbon').shadowRoot.querySelector('.ribbon-panel-inner [data-item="fname"]');
     const i = c.shadowRoot.querySelector('input');

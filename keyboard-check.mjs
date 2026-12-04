@@ -261,18 +261,40 @@ try {
     return deep(document.querySelector('ud-kb-rows-page').shadowRoot.querySelector('#table'));
   });
   for (let i = 0; i < 60 && !(await rowsPageText()).includes('Bravo'); i++) await new Promise((r) => setTimeout(r, 50));
+  // Birko TASK-1060: this block failed intermittently on a busy machine (focus on <body>, or on a row menu's Edit) and
+  // would not reproduce on demand (155 of 155 passed). Record where focus goes, printed only when it fails, so the next
+  // failure names its cause. Event listeners only: wrapping focus() itself broke the key-tip blocks.
+  await page.evaluate(() => {
+    const t0 = performance.now();
+    const name = (el) => (el ? `${el.localName}${el.dataset?.id ? `[${el.dataset.id}]` : ''}${typeof el.className === 'string' && el.className ? `.${el.className.split(' ')[0]}` : ''}` : 'null');
+    const log = window.__kbFocusLog = [];
+    const ac = window.__kbFocusTrace = new AbortController();
+    for (const type of ['focusin', 'focusout', 'keydown', 'click', 'toggle']) {
+      document.addEventListener(type, (e) => {
+        const path = e.composedPath().filter((n) => n instanceof Element);
+        log.push(`${Math.round(performance.now() - t0)}ms ${type}${e.key ? `:${e.key}` : ''} ${path.slice(0, 3).map(name).join(' < ')}`);
+      }, { capture: true, signal: ac.signal });
+    }
+  });
+  const focusTrace = async () => console.log(`  focus trace (TASK-1060):\n    ${(await page.evaluate(() => window.__kbFocusLog)).join('\n    ')}`);
   await page.evaluate(() => document.getElementById('kb-before').focus());
   for (let i = 0; i < 25 && !(await focusedAfterUndo()).startsWith('tr[data-id=a]'); i++) await page.keyboard.press('Tab');
   await page.keyboard.press('ArrowDown');
   check(`precondition: Tab and Down reach row Bravo (${await focusedAfterUndo()})`, (await focusedAfterUndo()) === 'tr[data-id=b]');
+  await page.evaluate(() => window.__kbFocusLog.push('-- deleteRow(b)'));
   await page.evaluate(() => document.querySelector('ud-kb-rows-page').deleteRow('b'));
   for (let i = 0; i < 50 && (await rowsPageText()).includes('Bravo'); i++) await new Promise((r) => setTimeout(r, 50));
-  check("rows page: the keyboard delete moved focus to Undo", await focusedIsAction());
+  const toUndo = await focusedIsAction();
+  check("rows page: the keyboard delete moved focus to Undo", toUndo);
+  await page.evaluate(() => window.__kbFocusLog.push('-- Enter'));
   await page.keyboard.press('Enter');
   for (let i = 0; i < 50 && !(await rowsPageText()).includes('Bravo'); i++) await new Promise((r) => setTimeout(r, 50));
   // Up to 3 s: the restore's reload and the focus a frame after it took longer than the old 1 s on a busy machine.
   for (let i = 0; i < 60 && (await focusedAfterUndo()) !== 'tr[data-id=b]'; i++) await new Promise((r) => setTimeout(r, 50));
-  check(`after Undo, focus is on the restored row (${await focusedAfterUndo()})`, (await focusedAfterUndo()) === 'tr[data-id=b]');
+  const restored = (await focusedAfterUndo()) === 'tr[data-id=b]';
+  check(`after Undo, focus is on the restored row (${await focusedAfterUndo()})`, restored);
+  if (!toUndo || !restored) await focusTrace();
+  await page.evaluate(() => window.__kbFocusTrace.abort());
   await page.keyboard.press('ArrowUp');
   check(`…and the arrow keys carry on from it (${await focusedAfterUndo()})`, (await focusedAfterUndo()) === 'tr[data-id=a]');
 

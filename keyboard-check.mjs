@@ -1136,7 +1136,11 @@ try {
     for (const m of [...mods].reverse()) await page.keyboard.up(m);
     await settleTips(before);
   };
-  const key = async (k) => { const before = await layerState(); await page.keyboard.press(k); await settleTips(before); };
+  const key = async (k) => {
+    // TASK-1068: a letter read from badges that never appeared is undefined, and pressing it threw, ending the whole run.
+    if (!k) { check('a key tip expected from an earlier step is there', false); return; }
+    const before = await layerState(); await page.keyboard.press(k); await settleTips(before);
+  };
   const last = async () => JSON.stringify((await page.evaluate(() => window.__kbClicks)).at(-1) ?? null);
   const active = () => page.evaluate(() => document.getElementById('kb-ribbon').getAttribute('active'));
 
@@ -1699,26 +1703,32 @@ try {
     return { opacity: getComputedStyle(b).opacity, label: b.getAttribute('aria-label') };
   });
   const settle = () => new Promise((r) => setTimeout(r, 250));
+  // Birko TASK-1066: an opacity check waits for the fade to reach its value (up to 2 s), not a fixed 250 ms; under CPU load
+  // it read 0.94 mid-fade (1 of 30 runs). A button that never gets there still fails.
+  const settleTo = async (opacity) => {
+    await settle();
+    for (let i = 0; i < 35 && (await rotation()).opacity !== opacity; i++) await new Promise((r) => setTimeout(r, 50));
+  };
   await page.mouse.move(900, 650);
-  await settle();
+  await settleTo('0');
   check(`carousel hover mode: the stop button is hidden at rest (opacity ${(await rotation()).opacity})`, (await rotation()).opacity === '0');
   await focusBefore();
   await page.keyboard.press('Tab');
-  await settle();
+  await settleTo('1');
   check(`Tab into the carousel lands on the stop button (focus ${await focused()})`,
     (await page.evaluate(() => document.querySelector('#kb-host b-carousel').shadowRoot.activeElement?.classList.contains('rotation'))) === true);
   check(`…and shows it (opacity ${(await rotation()).opacity}, "${(await rotation()).label}")`, (await rotation()).opacity === '1');
   await page.keyboard.press('Enter');
   check(`Enter on it works while shown ("${(await rotation()).label}")`, (await rotation()).label === 'Stop automatic slide show');
   await page.evaluate(() => document.getElementById('kb-after').focus());
-  await settle();
+  await settleTo('0');
   check(`focus leaving hides it again (opacity ${(await rotation()).opacity})`, (await rotation()).opacity === '0');
   const box = await page.evaluate(() => { const r = document.querySelector('#kb-host b-carousel').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   await page.mouse.move(box.x, box.y);
-  await settle();
+  await settleTo('1');
   check(`a pointer over the carousel shows it (opacity ${(await rotation()).opacity})`, (await rotation()).opacity === '1');
   await page.mouse.move(900, 650);
-  await settle();
+  await settleTo('0');
   check(`the pointer leaving hides it (opacity ${(await rotation()).opacity})`, (await rotation()).opacity === '0');
   // FlowerFur's human test: a mouse click on the button focuses it, and :focus-within kept it shown after the pointer
   // left, until a click outside.
@@ -1731,10 +1741,10 @@ try {
   check(`a mouse click on it toggles rotation ("${before}" → "${(await rotation()).label}")`, (await rotation()).label !== before);
   check(`…and focuses it (focus ${await focused()})`, (await page.evaluate(() => document.querySelector('#kb-host b-carousel').shadowRoot.activeElement?.classList.contains('rotation'))) === true);
   await page.mouse.move(900, 650);
-  await settle();
+  await settleTo('0');
   check(`after a click, the pointer leaving hides it though it keeps focus (opacity ${(await rotation()).opacity})`, (await rotation()).opacity === '0');
   await page.keyboard.press('Tab');
-  await settle();
+  await settleTo('1');
   check(`a key after the click is keyboard focus again: Tab to the next control shows it (opacity ${(await rotation()).opacity})`, (await rotation()).opacity === '1');
   await page.evaluate(() => document.getElementById('kb-host').remove());
   }
@@ -1822,12 +1832,21 @@ try {
     await page.keyboard.press('Enter');
     await new Promise((r) => setTimeout(r, 60));
     check(`TASK-947: Enter drops the card in In progress (D in ${(await kbState()).d})`, (await kbState()).d === 'doing');
+    // Birko TASK-1065: the drop puts focus back on D itself, a frame later; under 4x throttling that landed after A was
+    // focused, so Space picked up D (A stayed in todo). Wait for it, then for focus on A, named if it is not.
+    for (let i = 0; i < 40 && (await kbFocus()) !== 'card:D'; i++) await new Promise((r) => setTimeout(r, 50));
     await page.evaluate(() => document.getElementById('kb-board').shadowRoot.querySelector('.card[data-card-id="A"]').focus());
+    for (let i = 0; i < 20 && (await kbFocus()) !== 'card:A'; i++) await new Promise((r) => setTimeout(r, 50));
+    check(`precondition: focus is on card A before its pick-up (focus ${await kbFocus()})`, (await kbFocus()) === 'card:A');
     await page.keyboard.press('Space');
     await page.keyboard.press('ArrowRight');
-    const aMoving = await page.evaluate(() => document.getElementById('kb-board').shadowRoot.querySelector('.card[data-card-id="A"]')?.closest('.column-body')?.dataset.columnId);
+    // Birko TASK-1065: read A's column once the move has rendered (up to 2 s), not at once; under CPU load the read came
+    // first, 3 of 30 runs. The same for Escape's way back, which used a fixed 60 ms.
+    const aShownIn = () => page.evaluate(() => document.getElementById('kb-board').shadowRoot.querySelector('.card[data-card-id="A"]')?.closest('.column-body')?.dataset.columnId);
+    let aMoving = await aShownIn();
+    for (let i = 0; i < 40 && aMoving !== 'doing'; i++) { await new Promise((r) => setTimeout(r, 50)); aMoving = await aShownIn(); }
     await page.keyboard.press('Escape');
-    await new Promise((r) => setTimeout(r, 60));
+    for (let i = 0; i < 40 && (await aShownIn()) !== 'todo'; i++) await new Promise((r) => setTimeout(r, 50));
     const aBack = await page.evaluate(() => {
       const kb = document.getElementById('kb-board');
       return { shown: kb.shadowRoot.querySelector('.card[data-card-id="A"]')?.closest('.column-body')?.dataset.columnId, data: kb.getCards().find((c) => c.id === 'A')?.columnId };

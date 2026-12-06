@@ -325,7 +325,8 @@ const crud = () => page.evaluate(() => {
   const modal = p.shadowRoot.querySelector('#modal');
   return {
     h1: p.shadowRoot.querySelector('.page-title')?.textContent?.trim(),
-    title: modal?.getAttribute('title'),
+    // TASK-1069: Shell sets `heading` now (`title` was also a tooltip); `title` for a Birko.Web before it.
+    title: modal?.getAttribute('heading') ?? modal?.getAttribute('title'),
     open: !!modal?.shadowRoot?.querySelector('dialog')?.open,
   };
 });

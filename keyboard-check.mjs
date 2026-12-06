@@ -1121,12 +1121,17 @@ try {
     if (!l) return 'none';
     return l.matches(':popover-open') ? `open:${[...l.querySelectorAll('.ribbon-keytip')].map((t) => t.textContent).sort().join('')}` : 'closed';
   });
+  // Birko TASK-1068: a tab's letter re-renders the ribbon, which empties the open layer, and the command tips come two
+  // frames later (measured: `open:AH` → `open:` → `open:` → `open:S`). An open layer with no badges is that in-between
+  // state, never a level's answer, so it does not count as settled; under load the two frames outlasted 60 ms and the
+  // check read no tips with Data active, then pressed its next key into the old level.
   const settleTips = async (before) => {
     for (let i = 0; i < 100 && (await layerState()) === before; i++) await new Promise((r) => setTimeout(r, 30));
+    for (let i = 0; i < 100 && (await layerState()) === 'open:'; i++) await new Promise((r) => setTimeout(r, 30));
     for (let i = 0, prev = await layerState(); i < 50; i++) {
       await new Promise((r) => setTimeout(r, 60));
       const now = await layerState();
-      if (now === prev) break;
+      if (now === prev && now !== 'open:') break;
       prev = now;
     }
   };
@@ -1145,6 +1150,19 @@ try {
   const active = () => page.evaluate(() => document.getElementById('kb-ribbon').getAttribute('active'));
 
   await mountKt();
+  // TASK-1068: every state of the badge layer, recorded in the page by a MutationObserver (no polling, so it does not
+  // change the timing it records) and printed only when a key-tip step fails.
+  await page.evaluate(() => {
+    const l = document.getElementById('kb-ribbon').shadowRoot.querySelector('.ribbon-keytips');
+    const log = window.__ktLog = [];
+    const t0 = performance.now();
+    const rec = (why) => log.push(`${Math.round(performance.now() - t0)}ms ${why} ${l.matches(':popover-open') ? `open:${[...l.querySelectorAll('.ribbon-keytip')].map((t) => t.textContent).sort().join('')}` : 'closed'}`);
+    new MutationObserver(() => rec('mutation')).observe(l, { childList: true });
+    l.addEventListener('toggle', (e) => rec(`toggle:${e.newState}`));
+    window.addEventListener('keydown', (e) => rec(`keydown:${e.key}`), { capture: true });
+  });
+  let ktFailed = false;
+  const ktCheck = (name, ok) => { check(name, ok); if (!ok) ktFailed = true; };
   await page.focus('#kb-input');
   await page.keyboard.type('abc');
   check(`typing in an input is untouched and shows no tips (${await page.evaluate(() => document.getElementById('kb-input').value)}, "${await tips()}")`,
@@ -1152,11 +1170,12 @@ try {
   await combo();
   check(`Alt+Win shows a letter on every tab and a digit on the toolbar (${await tips()})`, (await tips()) === '1AHI');
   await key('A');
-  check(`a declared tab tip opens its tab (${await active()}; ${await tips()})`, (await active()) === 'data' && (await tips()) === 'S');
+  ktCheck(`a declared tab tip opens its tab (${await active()}; ${await tips()})`, (await active()) === 'data' && (await tips()) === 'S');
   await key('Escape');
-  check(`Escape goes back to the tab tips (${await tips()})`, (await tips()) === '1AHI');
+  ktCheck(`Escape goes back to the tab tips (${await tips()})`, (await tips()) === '1AHI');
   await key('H');
-  check(`H opens Home and shows its commands' tips (${await tips()})`, (await active()) === 'home' && (await tips()) === 'CIOPV');
+  ktCheck(`H opens Home and shows its commands' tips (${await tips()})`, (await active()) === 'home' && (await tips()) === 'CIOPV');
+  if (ktFailed) console.log(`  key-tip layer trace (TASK-1068):\n    ${(await page.evaluate(() => window.__ktLog)).join('\n    ')}`);
   const letters = await page.evaluate(() => {
     const sr = document.getElementById('kb-ribbon').shadowRoot;
     const out = {};

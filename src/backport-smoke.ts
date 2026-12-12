@@ -2195,29 +2195,92 @@ void (async () => {
 
       // ── the trap: a blanket checkValidity() gate would have broken every consumer number field ──
       {
+        // TASK-134: a number field with no declared step gets step="any", so the browser's implicit step=1 (which made
+        // 12.5 natively invalid, the reason number flags were never adopted) is gone, and validate() can enforce what
+        // the schema declares without rejecting fractions in ~110 Symbio fields.
         const f = await mkForm([{ name: 'scrap', type: 'number', label: 'Scrap %' }]);
         await setVal(f, 'scrap', '12.5');
-        // Premise, asserted rather than assumed: type="number" has an implicit step of 1, so the browser
-        // ALREADY calls 12.5 invalid ("the two nearest valid values are 12 and 13") and b-form has always
-        // ignored it. If this half ever stops holding, the guard below is vacuous and should be re-derived.
-        check('premise: 12.5 in a plain type="number" field is natively invalid (implicit step=1)',
-          field(f, 'scrap')?.checkValidity() === false
-          && field(f, 'scrap')?.validationMessage.length !== 0);
-        check('...and validate() still PASSES it — stepMismatch is not adopted outside decimal mode',
-          f.validate().valid === true);
+        check(`TASK-134: a number field with no step gets step="any" (${innerOf(f, 'scrap')?.getAttribute('step')}), so 12.5 is natively valid`,
+          innerOf(f, 'scrap')?.getAttribute('step') === 'any' && field(f, 'scrap')?.checkValidity() === true);
+        check('...and validate() passes it', f.validate().valid === true);
         check('...and the value is untouched in data', f.validate().data['scrap'] === '12.5');
       }
 
-      // Same reasoning, the other flag a blanket gate would have brought in: an `email` field is left to
-      // the schema `email` rule. Ignored on purpose — turning typeMismatch on is the stepMismatch trap
-      // again, one field type at a time.
+      // TASK-134 (FEATURE-001 D8, the user's decision): a `type: 'email'` field's typeMismatch IS adopted, with the
+      // email rule's wording. It used to be excluded with the check this replaces ("validate() still passes foo@").
       {
         const f = await mkForm([{ name: 'mail', type: 'email', label: 'Mail' }]);
         await setVal(f, 'mail', 'foo@');
-        check('premise: type="email" already reports typeMismatch for "foo@"',
+        check('premise: type="email" reports typeMismatch for "foo@"',
           field(f, 'mail')?.checkValidity() === false);
-        check('...and validate() still passes it, with no email rule in the schema',
-          f.validate().valid === true);
+        const bad = f.validate();
+        check(`TASK-134: validate() fails a bad address in a type="email" field with no email rule (${JSON.stringify(bad.errors['mail'])})`,
+          bad.valid === false && bad.errors['mail'] === 'Invalid email address');
+        await setVal(f, 'mail', 'ann@example.com');
+        check('TASK-134: ...and passes a good one', f.validate().valid === true);
+        await setVal(f, 'mail', 'a@b');
+        check('TASK-134: the browser grammar decides: "a@b" passes a type="email" field without the rule', f.validate().valid === true);
+        await setVal(f, 'mail', '');
+        check('TASK-134: an empty, optional email field passes', f.validate().valid === true);
+      }
+      {
+        // The rule's regex accepts "a@b..c"; the grammar does not. One message per field, the rule's own.
+        const f = await mkForm([{ name: 'mail', type: 'email', label: 'Mail', rules: [{ type: 'email', message: 'Use a real address' }] }]);
+        await setVal(f, 'mail', 'a@b..c');
+        const res = f.validate();
+        check(`TASK-134: an address the rule accepts and the grammar refuses fails, with the rule's message (${JSON.stringify(res.errors['mail'])})`,
+          res.valid === false && res.errors['mail'] === 'Use a real address');
+        await setVal(f, 'mail', 'foo@');
+        check('TASK-134: ...and one the rule refuses reports the rule once', f.validate().errors['mail'] === 'Use a real address');
+      }
+      {
+        // typeMismatch on a type the form does not forward cannot fire: tel and url render as text.
+        const f = await mkForm([{ name: 'site', type: 'url', label: 'Site' }, { name: 'phone', type: 'tel', label: 'Phone' }]);
+        await setVal(f, 'site', 'not a url');
+        await setVal(f, 'phone', 'abc');
+        check('TASK-134: url and tel fields still pass any text (their type is not forwarded)', f.validate().valid === true);
+      }
+      // TASK-134: the flags D8 left excluded cannot fire because their attributes never reach the control. Adopting one
+      // means forwarding its attribute, which fails this.
+      {
+        const f = await mkForm([{ name: 'code', type: 'text', label: 'Code', rules: [
+          { type: 'pattern', value: '^[A-Z]+$' }, { type: 'minLength', value: 2 }, { type: 'maxLength', value: 5 }] }]);
+        const host = field(f, 'code') as HTMLElement | null;
+        const inner = host?.shadowRoot?.querySelector('input');
+        const leaked = ['pattern', 'minlength', 'maxlength'].filter((a) => host?.hasAttribute(a) || inner?.hasAttribute(a));
+        check(`TASK-134: pattern, minlength and maxlength are not forwarded, so patternMismatch, tooShort and tooLong cannot fire (forwarded: ${leaked.join(', ') || 'none'})`,
+          leaked.length === 0);
+      }
+      // TASK-134 (the user's decision): a number field's declared min/max/step reach the input (it stepped by 1 whatever
+      // the schema said) and validate() enforces them, with the form's own wording.
+      {
+        const f = await mkForm([{ name: 'pos', type: 'number', label: 'Position', step: 0.1, min: 0, max: 10 }]);
+        const inner = innerOf(f, 'pos');
+        check(`TASK-134: a number field's step, min and max reach its input (${inner?.getAttribute('step')}, ${inner?.getAttribute('min')}, ${inner?.getAttribute('max')})`,
+          inner?.getAttribute('step') === '0.1' && inner?.getAttribute('min') === '0' && inner?.getAttribute('max') === '10');
+        await setVal(f, 'pos', '0.3');
+        check('TASK-134: a value on the step and in range passes', f.validate().valid === true);
+        await setVal(f, 'pos', '0.25');
+        let res = f.validate();
+        check(`TASK-134: a value off the declared step fails (${JSON.stringify(res.errors['pos'])})`,
+          res.valid === false && res.errors['pos'] === 'Value must be a multiple of 0.1.');
+        await setVal(f, 'pos', '20');
+        res = f.validate();
+        check(`TASK-134: a value over the declared max fails (${JSON.stringify(res.errors['pos'])})`,
+          res.valid === false && res.errors['pos'] === 'Position must be at most 10');
+        await setVal(f, 'pos', '-1');
+        res = f.validate();
+        check(`TASK-134: a value under the declared min fails (${JSON.stringify(res.errors['pos'])})`,
+          res.valid === false && res.errors['pos'] === 'Position must be at least 0');
+        await setVal(f, 'pos', '');
+        check('TASK-134: an empty, optional number field passes', f.validate().valid === true);
+      }
+      {
+        // A min RULE and a min attribute are two spellings of one constraint: the rule runs first, one message.
+        const f = await mkForm([{ name: 'n', type: 'number', label: 'Count', min: 1, rules: [{ type: 'min', value: 1, message: 'At least one' }] }]);
+        await setVal(f, 'n', '0');
+        check('TASK-134: a min rule and a min attribute on one number field report once, with the rule\'s wording',
+          f.validate().errors['n'] === 'At least one');
       }
 
       // ── decimal-mode range/step ARE adopted: they are b-input's own, from min/max the schema asked for ──
@@ -3812,6 +3875,43 @@ void (async () => {
       await new Promise((r) => setTimeout(r, 20));
       check(`TASK-965: an ordinary name renders as before (${JSON.stringify(root.querySelector('.user-name')?.textContent)}, ${JSON.stringify(root.querySelector('.user-avatar')?.textContent)})`,
         root.querySelector('.user-name')?.textContent === 'Ann Lee' && root.querySelector('.user-avatar')?.textContent === 'AN');
+      shell.remove();
+    }
+
+    // Birko TASK-003: the shell's `menu-size` is the tenant switcher's `size`, rendered with it and passed on when it
+    // changes, without re-rendering the shell.
+    {
+      class SmokeMenuSizeShell extends BAppShell {
+        renders = 0;
+        protected get brandName() { return 'Smoke'; }
+        protected get storagePrefix() { return 'smoke-003'; }
+        protected getUserName() { return 'Ann'; }
+        protected t(key: string) { return key; }
+        protected onSignOut() {}
+        protected getRibbonTabs() { return []; }
+        protected getActiveTabId() { return ''; }
+        protected onTabChange() {}
+        protected get showCommandPalette() { return false; }
+        protected getTenants() { return [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }]; }
+        protected getCurrentTenant() { return { id: 'a', name: 'Alpha' }; }
+        render() { this.renders++; return super.render(); }
+      }
+      if (!customElements.get('smoke-menu-size-shell')) define('smoke-menu-size-shell', SmokeMenuSizeShell);
+      const shell = document.createElement('smoke-menu-size-shell') as SmokeMenuSizeShell;
+      shell.setAttribute('menu-size', 'sm');
+      document.body.appendChild(shell);
+      await new Promise((r) => setTimeout(r, 50));
+      const switcher = () => shell.shadowRoot!.querySelector('#tenant-switcher');
+      const first = switcher()?.getAttribute('size') ?? null;
+      const rendersBefore = shell.renders;
+      shell.removeAttribute('menu-size');
+      await new Promise((r) => setTimeout(r, 20));
+      const removed = switcher()?.getAttribute('size') ?? null;
+      shell.setAttribute('menu-size', 'sm');
+      await new Promise((r) => setTimeout(r, 20));
+      const again = switcher()?.getAttribute('size') ?? null;
+      check(`TASK-003: the shell's menu-size reaches the tenant switcher (rendered ${first}, removed ${removed}, set again ${again}) without re-rendering the shell (${shell.renders - rendersBefore} renders)`,
+        first === 'sm' && removed === null && again === 'sm' && shell.renders === rendersBefore);
       shell.remove();
     }
 

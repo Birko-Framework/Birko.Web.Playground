@@ -54,7 +54,6 @@ const MIME = {
  */
 // Each excuse names the task that measured it, and is printed with it.
 const KNOWN_ENGINE_DIFFERENCES = [
-  { task: 'TASK-466', pattern: /The invalid form control with name=.+ is not focusable/ },
   // Birko TASK-807: Firefox logs every DOMParser parse failure to the console, and puppeteer's Firefox path reports it as
   // a page error; Chrome logs nothing. Nothing is thrown: XmlTree / b-json-diff treat the failure as a result (null,
   // "not XML"), which the suites assert. These are the suites' deliberately malformed inputs, one exact message each

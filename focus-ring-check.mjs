@@ -6,6 +6,10 @@
 //   - the ring's solid 1px line has 3:1 against the page background and the secondary surface, for both rings.
 // Birko TASK-986 (asked for by DraCode): --b-focus-ring-inset / --b-focus-ring-danger-inset draw the same ring wholly inside
 // the control, in every theme, with a 3:1 line.
+// Birko TASK-1113 (FEATURE-015 D17): --b-focus-ring / -danger sit 2px OUT from the control, the gap painted in var(--b-bg),
+// so the ring reads on a filled control: the first shadow is that gap (page colour, 2px), the second the 1px line beyond it
+// (3:1 on the page and the secondary surface). The gapless forms live on as --b-focus-ring-line / -danger-line. A real Tab
+// onto a filled primary b-button draws the ring (before, b-button had no rule and showed the browser's outline).
 //
 //   node build.js && node focus-ring-check.mjs        (exit 1 on any FAIL)
 import http from 'node:http';
@@ -48,6 +52,14 @@ function lineColour(shadow) {
     noneInset: parts.every((p) => !/\binset$/.test(p)) } : null;
 }
 
+/** TASK-1113's gap form: "<bg> 0px 0px 0px 2px, <line> 0px 0px 0px 3px, <glow> 0px 0px 4px 3px". */
+function gapForm(shadow) {
+  const parts = shadow.split(/,(?![^(]*\))/).map((s) => s.trim());
+  const g = parts[0]?.match(/^(rgba?\([^)]*\))\s+0px\s+0px\s+0px\s+([\d.]+)px$/i);
+  const l = parts[1]?.match(/^(rgba?\([^)]*\))\s+0px\s+0px\s+0px\s+([\d.]+)px$/i);
+  return g && l ? { gap: g[1], gapWidth: parseFloat(g[2]), line: l[1], lineOuter: parseFloat(l[2]) } : null;
+}
+
 const browser = await launchBrowser({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] });
 try {
   const page = await browser.newPage();
@@ -64,8 +76,8 @@ try {
       host.id = 'fr';
       if (area) host.setAttribute('data-theme', area);
       host.style.cssText = 'position:fixed;inset:0;z-index:99999;padding:40px;background:var(--b-bg)';
-      host.innerHTML = '<button id="fr-start">start</button><b-checkbox id="fr-cb" label="Remember me"></b-checkbox>'
-        + '<b-input id="fr-in" label="Name"></b-input>';
+      host.innerHTML = '<button id="fr-start">start</button><b-button id="fr-btn" variant="primary">Save</b-button>'
+        + '<b-checkbox id="fr-cb" label="Remember me"></b-checkbox><b-input id="fr-in" label="Name"></b-input>';
       document.body.appendChild(host);
     }, theme, area);
     await sleep(80);
@@ -74,6 +86,7 @@ try {
     const tokens = await page.evaluate(() => {
       const cs = getComputedStyle(document.getElementById('fr'));
       return { ring: cs.getPropertyValue('--b-focus-ring').trim(), danger: cs.getPropertyValue('--b-focus-ring-danger').trim(),
+        ringLine: cs.getPropertyValue('--b-focus-ring-line').trim(), dangerLine: cs.getPropertyValue('--b-focus-ring-danger-line').trim(),
         ringIn: cs.getPropertyValue('--b-focus-ring-inset').trim(), dangerIn: cs.getPropertyValue('--b-focus-ring-danger-inset').trim(),
         bg: cs.backgroundColor, bg2: cs.getPropertyValue('--b-bg-secondary').trim() };
     });
@@ -93,10 +106,24 @@ try {
         !!line && inside && line.allInset && line.width >= 1 && vsPage >= 3 && vsSurf >= 3);
     }
 
+    const resolve = (v) => page.evaluate((v) => { const d = document.createElement('div'); d.style.boxShadow = v;
+      document.getElementById('fr').appendChild(d); const s = getComputedStyle(d).boxShadow; d.remove(); return s; }, v);
+
+    // TASK-1113: the outer rings carry a gap in the page colour, then the line.
     for (const [name, value] of [['ring', tokens.ring], ['danger ring', tokens.danger]]) {
+      const g = value ? gapForm(await resolve(value)) : null;
+      const gapIsPage = !!g && ratio(over(rgb(g.gap), page0), page0) < 1.01 && rgb(g.gap).a === 1;
+      const lc = g ? over(rgb(g.line), page0) : null;
+      const vsPage = lc ? ratio(lc, page0) : 0, vsSurf = g ? ratio(over(rgb(g.line), surf), surf) : 0;
+      check(`${label}: the ${name} has a ${g?.gapWidth ?? '?'}px gap in the page colour (${gapIsPage ? 'yes' : 'NO'}) and a line to ${g?.lineOuter ?? '?'}px, ${vsPage.toFixed(2)}:1 on the page and ${vsSurf.toFixed(2)}:1 on the secondary surface`,
+        !!g && gapIsPage && g.gapWidth === 2 && g.lineOuter === 3 && vsPage >= 3 && vsSurf >= 3);
+    }
+
+    // The gapless forms (what the desktop draws, 2px out with real space for the gap): TASK-983's line, first.
+    for (const [name, value] of [['ring line', tokens.ringLine], ['danger ring line', tokens.dangerLine]]) {
       const resolved = await page.evaluate((v) => { const d = document.createElement('div'); d.style.boxShadow = v;
         document.getElementById('fr').appendChild(d); const s = getComputedStyle(d).boxShadow; d.remove(); return s; }, value);
-      const line = lineColour(resolved);
+      const line = value ? lineColour(resolved) : null;
       const lc = line ? over(rgb(line.colour), page0) : null;
       const vsPage = lc ? ratio(lc, page0) : 0, vsSurf = lc ? ratio(over(rgb(line.colour), surf), surf) : 0;
       check(`${label}: the ${name} has a solid ${line?.width ?? '?'}px line, ${vsPage.toFixed(2)}:1 on the page and ${vsSurf.toFixed(2)}:1 on the secondary surface`,
@@ -114,6 +141,10 @@ try {
     await page.keyboard.press('Tab');
     await sleep(300);
     let f = await focusedShadow();
+    check(`${label}: Tab onto a filled b-button draws the ring (${f.tag}${f.shadow === expected ? "" : ": " + f.shadow})`, f.shadow === expected);
+    await page.keyboard.press('Tab');
+    await sleep(300);
+    f = await focusedShadow();
     check(`${label}: Tab onto b-checkbox draws the ring (${f.tag}${f.shadow === expected ? "" : ": " + f.shadow})`, f.shadow === expected);
     await page.keyboard.press('Tab');
     await sleep(300);

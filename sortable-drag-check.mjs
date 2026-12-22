@@ -136,6 +136,26 @@ try {
     check(`handle-only: a drag by the handle moves it (event ${s.event}, shown ${s.shown})`, orderIs(s, 'bcadef'));
   }
 
+  // ── TASK-975: a click on a handle focuses it, so the keys that follow move the row ──
+  await mount('list');
+  {
+    const b = await boxes();
+    // Focus starts elsewhere, as when the user was last on the page around the list.
+    await page.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+    await page.mouse.click(b.a.hx, b.a.hy);
+    await sleep(80);
+    const f = await page.evaluate(() => {
+      const list = document.querySelector('#sl-host b-sortable-list');
+      const el = list.shadowRoot.activeElement;
+      return { cls: el?.className ?? 'none', row: el?.closest('li.row')?.dataset.id ?? '', visible: !!el?.matches(':focus-visible') };
+    });
+    check(`click: a click on Row A's handle focuses it (${f.cls} in row ${f.row || '-'})`, /handle/.test(f.cls) && f.row === 'a');
+    check(`click: a pointer focus draws no ring (:focus-visible ${f.visible})`, !f.visible);
+    for (const key of ['Space', 'ArrowDown', 'Space']) { await page.keyboard.press(key); await sleep(80); }
+    const s = await state();
+    check(`click, then Space, Down, Space: Row A moves down one (event ${s.event}, api ${s.api}, shown ${s.shown})`, orderIs(s, 'bacdef'));
+  }
+
   // ── Escape mid-drag cancels ──
   await mount('list');
   {

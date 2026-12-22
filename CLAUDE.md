@@ -10,8 +10,10 @@ harness). Created in TASK-038 (EPIC-013 reference consumers).
 
 ## How it consumes the framework
 - `build.js` resolves the **`Birko\Web`** bucket (the TS frontend libs) without a committed absolute
-  path: `BIRKO_SRC` env var, else walk up to find `Birko/Web/Birko.Web.Core`. The esbuild `alias`
-  map points `birko-web-*` imports at `${BIRKO_SRC}/Birko.Web.X/src/...`.
+  path (`birko-src.mjs`, Birko TASK-468): `BIRKO_WEB_SRC`, else the `Web` bucket beside `BIRKO_SRC` (MSBuild's
+  variable, which names the **Framework** checkout), else walk up to find `Birko/Web/Birko.Web.Core`.
+  `birko-src-check.mjs` runs every combination. The esbuild `alias` map points `birko-web-*` imports at
+  `<Birko\Web>/Birko.Web.X/src/...`.
 - `tsconfig.json` `paths` mirror the aliases (`../../Web/Birko.Web.*`) for editor type-checking.
 - Base CSS (`tokens.css`, `reset.css`, `themes/*.css`) is copied into `wwwroot/css/` at build.
 

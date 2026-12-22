@@ -4,9 +4,9 @@ A runnable **component gallery + live design-token editor** for the `Birko.Web.*
 **theme-CSS export**. The visual counterpart to `Birko.Sandbox` (which smoke-tests the backend):
 this is where you view every `b-*` component and tune the `--b-*` design system.
 
-Consumes `birko-web-core` / `birko-web-components` / `birko-web-shell` via the `BIRKO_SRC` esbuild
-alias convention — sources resolve from the **`Birko\Web`** bucket (walk-up, or `BIRKO_SRC` override;
-no machine-specific path committed).
+Consumes `birko-web-core` / `birko-web-components` / `birko-web-shell` through esbuild aliases — sources
+resolve from the **`Birko\Web`** bucket (`BIRKO_WEB_SRC`, else the `Web` bucket beside `BIRKO_SRC`, else a
+walk-up; no machine-specific path committed).
 
 ## Two surfaces
 
@@ -34,7 +34,8 @@ npm run watch        # rebuild on save
 node build.js --release   # what CI publishes: minified, no source map (1.0mb -> 672kb)
 ```
 
-`BIRKO_SRC` defaults to the sibling `Birko\Web` bucket; override for non-standard layouts.
+The `Birko\Web` checkout defaults to the sibling bucket; set `BIRKO_WEB_SRC` for a non-standard layout. `BIRKO_SRC` is
+MSBuild's variable and names the **Framework** checkout; this build uses only the `Web` bucket beside it.
 
 ## Checks
 

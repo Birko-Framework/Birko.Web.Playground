@@ -5,7 +5,7 @@
 //   node escape-in-modal-check.mjs        (exit 1 on any FAIL; no build needed)
 //
 // Playwright comes from the Reps ui-e2e suite, as in testing-smoke-check.mjs (BIRKO_PLAYWRIGHT overrides). Components and
-// CountrySelectPO are bundled from the Birko\Web checkout under test (BIRKO_SRC overrides).
+// CountrySelectPO are bundled from the Birko\Web checkout under test (BIRKO_WEB_SRC overrides).
 import http from 'node:http';
 import { existsSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

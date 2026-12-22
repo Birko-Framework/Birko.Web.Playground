@@ -112,7 +112,7 @@ if (WATCH) {
   options.plugins = [...options.plugins, serviceWorkerPlugin(swOptions)]; // re-stamp the SW after every rebuild
   const ctx = await esbuild.context(options);
   await ctx.watch();
-  console.log(`watching src/ … (BIRKO_SRC=${BIRKO_SRC})`);
+  console.log(`watching src/ … (Birko\\Web: ${BIRKO_SRC})`);
 } else {
   await esbuild.build(options);
   // A release build emits no map, so a stale one from an earlier dev build would otherwise be
@@ -120,5 +120,5 @@ if (WATCH) {
   // offered.
   if (RELEASE) { try { unlinkSync('wwwroot/app.js.map'); } catch { /* absent is fine */ } }
   writeServiceWorker(swOptions);
-  console.log(`✓ Built + service worker (BIRKO_SRC=${BIRKO_SRC})`);
+  console.log(`✓ Built + service worker (Birko\\Web: ${BIRKO_SRC})`);
 }

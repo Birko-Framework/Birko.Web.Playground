@@ -291,6 +291,46 @@ class PgEqualizer extends HTMLElement {
 }
 if (!customElements.get('pg-equalizer')) customElements.define('pg-equalizer', PgEqualizer);
 
+// b-level-meter (Birko TASK-1114): three meters moving like audio with a held, falling peak; a quota; and a reversed
+// "bad when low" battery whose zones come from the zones attribute.
+class PgLevelMeterDemo extends HTMLElement {
+  private timer = 0;
+  connectedCallback(): void {
+    if (!this.dataset.ready) {
+      this.dataset.ready = '1';
+      this.style.display = 'flex';
+      this.style.gap = '1.5rem';
+      this.style.alignItems = 'center';
+      this.innerHTML = `
+        <div style="display:flex;gap:.6rem;height:130px">
+          <b-level-meter class="live" label="Left"></b-level-meter>
+          <b-level-meter class="live" label="Centre"></b-level-meter>
+          <b-level-meter class="live" label="Right"></b-level-meter>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:.4rem;flex:1;min-width:12rem;font-size:var(--b-text-sm)">
+          <span>Quota 91%</span>
+          <b-level-meter orientation="horizontal" segments="20" level="0.91" peak="0.91" label="Quota"></b-level-meter>
+          <span style="margin-top:.4rem">Battery 12% (red when low)</span>
+          <b-level-meter orientation="horizontal" segments="20" level="0.12" label="Battery"
+            zones="0:var(--b-color-danger), 0.15:var(--b-color-warning), 0.3:var(--b-color-success)"></b-level-meter>
+        </div>`;
+    }
+    const meters = [...this.querySelectorAll('b-level-meter.live')] as (HTMLElement & { setLevel(l: number, p?: number): void })[];
+    const state = meters.map(() => ({ level: 0.3, peak: 0.3, hold: 0 }));
+    this.timer = window.setInterval(() => {
+      meters.forEach((m, i) => {
+        const s = state[i];
+        s.level = Math.min(1, Math.max(0.05, s.level + (Math.random() - 0.48) * 0.18));
+        if (s.level >= s.peak) { s.peak = s.level; s.hold = 15; }
+        else if (--s.hold <= 0) s.peak = Math.max(s.level, s.peak - 0.02);
+        m.setLevel(s.level, s.peak);
+      });
+    }, 60);
+  }
+  disconnectedCallback(): void { window.clearInterval(this.timer); }
+}
+if (!customElements.get('pg-level-meter-demo')) customElements.define('pg-level-meter-demo', PgLevelMeterDemo);
+
 // ── Imperative dialogs demo (TASK-063) ───────────────────────────────────────
 // The dialog helpers are functions, not components, so the gallery hosts them in a small
 // local element: a button per helper + a readout of the last awaited result. Each button also
@@ -811,6 +851,9 @@ const CATALOGUE: ComponentDef[] = [
   { tag: 'b-empty', label: 'Empty state', category: 'feedback', attrs: { icon: '📭', message: 'Nothing here yet' } },
   { tag: 'b-progress', label: 'Progress', category: 'feedback', attrs: { value: '65', max: '100', 'show-value': '', label: 'Uploading' }, controls: [PROGRESS_TYPE, STATUS] },
   { tag: 'b-spinner', label: 'Spinner', category: 'feedback', controls: [SIZE] },
+  { tag: 'b-level-meter', label: 'Level meter', category: 'feedback', attrs: { orientation: 'horizontal', segments: '20', level: '0.62', peak: '0.8', label: 'Disk' } },
+  { tag: 'pg-level-meter-demo', label: 'Level meter (live, zones)', category: 'feedback',
+    note: 'Birko TASK-1114 (FEATURE-015 D18): meters moving like audio with a held peak, a quota, and a reversed battery whose zones attribute starts red.' },
   { tag: 'b-skeleton', label: 'Skeleton', category: 'feedback', attrs: { width: '180px', height: '1rem' } },
   { tag: 'b-stale-banner', label: 'Stale banner', category: 'feedback', render: () => 'Data may be out of date.', note: 'Typically shown when cached data is stale.' },
   { tag: 'b-toast-item', label: 'Toast item', category: 'feedback', attrs: { variant: 'success', message: 'Saved successfully' }, note: 'Normally emitted through the toast service.' },
@@ -1843,7 +1886,7 @@ function injectStyles(): void {
        components (button, badge, tag, switch, spinner, …) keep their intrinsic size, centered. */
     .pg-stage > :is(b-input,b-textarea,b-select,b-search-input,b-multi-select,b-country-select,b-tag-input,b-color-picker,
       b-date-picker,b-datetime-picker,b-date-range-picker,b-time,b-range,b-file-upload,b-markdown-editor,
-      b-inline-edit,b-segmented,b-option-group,b-form,b-progress,b-table,b-data-table,b-editable-table,
+      b-inline-edit,b-segmented,b-option-group,b-form,b-progress,b-level-meter,b-table,b-data-table,b-editable-table,
       b-chart,b-json-viewer,b-json-diff,b-xml-viewer,b-object-tree,b-definition-list,b-code-block,b-pre,b-stat,b-card,
       b-accordion,b-tabs,b-breadcrumb,b-tree-menu,b-sidebar,b-ribbon,b-kanban,b-chat,b-pagination,
       b-stale-banner,b-toast-item,b-split-panel) { width:100%; }

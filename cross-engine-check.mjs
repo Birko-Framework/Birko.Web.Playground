@@ -52,8 +52,21 @@ const MIME = {
  * the very first run — this entry exists *because* that run found something. It goes when TASK-466
  * closes; an allow-list that outlives its task is a blanket wearing a reason's clothes.
  */
+// Each excuse names the task that measured it, and is printed with it.
 const KNOWN_ENGINE_DIFFERENCES = [
-  /The invalid form control with name=.+ is not focusable/,
+  { task: 'TASK-466', pattern: /The invalid form control with name=.+ is not focusable/ },
+  // Birko TASK-807: Firefox logs every DOMParser parse failure to the console, and puppeteer's Firefox path reports it as
+  // a page error; Chrome logs nothing. Nothing is thrown: XmlTree / b-json-diff treat the failure as a result (null,
+  // "not XML"), which the suites assert. These are the suites' deliberately malformed inputs, one exact message each
+  // (the type and the position the input puts it at), so a NEW parse error in Firefox still fails this check:
+  //   'not xml at all'                 → syntax error, column 1        (diff-vectors, xml-diff)
+  //   '<!DOCTYPE html><html><body>x'   → no root element found, col 29 (diff-vectors, xml-diff, b-json-diff's side)
+  //   '<a><b></a>'                     → mismatched tag, column 9      (diff-vectors, xml-diff)
+  //   '{"a":1}' as an XML side         → not well-formed, column 1     (xml-diff's b-json-diff)
+  { task: 'TASK-807', pattern: /^Error: XML Parsing Error: syntax error\nLocation: \S*\?smoke=1\S*\nLine Number 1, Column 1:$/ },
+  { task: 'TASK-807', pattern: /^Error: XML Parsing Error: no root element found\nLocation: \S*\?smoke=1\S*\nLine Number 1, Column 29:$/ },
+  { task: 'TASK-807', pattern: /^Error: XML Parsing Error: mismatched tag\. Expected: <\/b>\.\nLocation: \S*\?smoke=1\S*\nLine Number 1, Column 9:$/ },
+  { task: 'TASK-807', pattern: /^Error: XML Parsing Error: not well-formed\nLocation: \S*\?smoke=1\S*\nLine Number 1, Column 1:$/ },
 ];
 
 const server = http.createServer(async (req, res) => {
@@ -101,7 +114,7 @@ async function run(browserName) {
   await browser.close();
 
   const m = lines.find((l) => summary.test(l))?.match(summary);
-  const known = pageErrors.filter((e) => KNOWN_ENGINE_DIFFERENCES.some((p) => p.test(e)));
+  const known = pageErrors.filter((e) => KNOWN_ENGINE_DIFFERENCES.some((k) => k.pattern.test(e)));
   return {
     engine: browserName,
     passed: m ? Number(m[1]) : null,
@@ -138,7 +151,7 @@ for (const r of results) {
   }
   for (const f of r.failures) console.log(`   ${f}`);
   for (const e of r.pageErrors) console.log(`   page error: ${e}`);
-  for (const e of r.known) console.log(`   KNOWN (TASK-466): ${e}`);
+  for (const e of r.known) console.log(`   KNOWN (${KNOWN_ENGINE_DIFFERENCES.find((k) => k.pattern.test(e))?.task}): ${e.split('\n')[0]}`);
 
   if (IS_BENCHMARK) {
     if (r.output.filter((l) => l.includes('ratio')).length < 2) {

@@ -88,6 +88,8 @@ if (new URLSearchParams(location.search).has('smoke')) {
   if (runs('json-diff-smoke')) void import('./json-diff-smoke.js');
   // TASK-725 follow-up — a component's .sr-only text scrolls with the page's scroll container, never stretches the document.
   if (runs('sr-only-contain-smoke')) void import('./sr-only-contain-smoke.js');
+  // TASK-1117 — every part the Components README lists exists, and a page's own styles reach it (TASK-106).
+  if (runs('parts-smoke')) void import('./parts-smoke.js');
   // TASK-727 — xmlToTree / xmlToLines and b-json-diff format="xml" (original XML in the side-by-side view).
   if (runs('xml-diff-smoke')) void import('./xml-diff-smoke.js');
   // Birko TASK-769 — the shared diff vectors (also run by the C# port in Birko.Xaml.Core) against the web engine.

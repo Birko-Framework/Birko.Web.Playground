@@ -357,11 +357,19 @@ void (async () => {
       f.remove();
     }
     {
-      // native mode has a real <input type="date">, so its own min/max validity should be mirrored.
+      // native mode borrows its inner <input type="date">'s validity (TASK-035). Borrowed, so the control reports
+      // exactly what the engine reports, and enforces min only where the engine implements a date input: Chrome,
+      // Firefox and Safari do (Safari 27.2, iOS 18.7, measured); Playwright's Windows WebKit reports type="text" and
+      // has nothing to borrow (TASK-467, documented). So: the mirror holds in every engine, and min is enforced
+      // wherever the engine has the primitive. No engine is excused by name.
       const f = form('<b-date-picker name="d" native min="2026-01-01" value="2025-06-01"></b-date-picker>');
       await settle();
       const el = f.querySelector('b-date-picker') as HTMLElement & { validity: ValidityState };
-      check('b-date-picker native mirrors min via rangeUnderflow', el.validity.rangeUnderflow === true);
+      const inner = el.shadowRoot?.querySelector('input');
+      check(`b-date-picker native mirrors its input's rangeUnderflow (${el.validity.rangeUnderflow} / ${inner?.validity.rangeUnderflow})`,
+        !!inner && el.validity.rangeUnderflow === inner.validity.rangeUnderflow);
+      check(`b-date-picker native enforces min where the engine has a date input (type ${inner?.type})`,
+        inner?.type !== 'date' || el.validity.rangeUnderflow === true);
       f.remove();
     }
 

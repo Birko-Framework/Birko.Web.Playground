@@ -43,19 +43,11 @@ if (!existsSync(PLAYWRIGHT)) {
 const { webkit } = await import(pathToFileURL(PLAYWRIGHT).href);
 
 /*
- * Checks that are KNOWN, FILED and not defects of the suite — engine capability gaps, not framework bugs.
- *
- * `b-date-picker native` borrows the inner `<input type="date">`'s validity, and this WebKit build does
- * not implement that input type: it reports `type="text"`, so there is no `rangeUnderflow` to mirror
- * and the control reports valid. Measured directly against the same markup in both engines. That is
- * TASK-467, which also has to establish whether real Safari is affected or only this build.
- *
- * ⚠ By exact check name, never "ignore WebKit failures": this entry exists because the first WebKit run
- * found something, and a blanket would have discarded exactly that. It goes when TASK-467 closes.
+ * No exceptions. The one this list held (TASK-467) is closed: this Playwright WebKit build has no
+ * `<input type="date">` (it reports `type="text"`), real Safari has (27.2 on iOS 18.7, measured), and the
+ * suite now checks what borrowed validity promises in any engine instead of excusing the miss by name.
+ * A list with no entries went with it (rule 36); a future engine gap is filed and fixed in the suite.
  */
-const KNOWN_ENGINE_GAPS = [
-  'b-date-picker native mirrors min via rangeUnderflow',
-];
 
 const server = http.createServer(async (req, res) => {
   let p = decodeURIComponent((req.url || '/').split('?')[0]);
@@ -94,21 +86,16 @@ await browser.close();
 server.close();
 
 const m = lines.find((l) => summary.test(l))?.match(summary);
-const allFailures = lines.filter((l) => l.includes(`${SUITE} FAIL`));
-const known = allFailures.filter((l) => KNOWN_ENGINE_GAPS.some((k) => l.includes(k)));
-const failures = allFailures.filter((l) => !known.includes(l));
+const failures = lines.filter((l) => l.includes(`${SUITE} FAIL`));
 
 console.log(`\n--- ${SUITE} in WebKit ---`);
 console.log(m ? `${m[1]}/${m[2]} passed` : 'the suite never reported');
 for (const f of failures) console.log(`   ${f.replace(/^.*\[playground\] /, '')}`);
-for (const k of known) console.log(`   KNOWN (TASK-467): ${k.replace(/^.*\[playground\] /, '')}`);
 for (const e of pageErrors) console.log(`   page error: ${e}`);
 
 const problems = [];
 if (!m) problems.push('the suite never reported — it did not run, which is not the same as passing');
-else if (Number(m[2]) - Number(m[1]) - known.length > 0) {
-  problems.push(`${Number(m[2]) - Number(m[1]) - known.length} failing (excluding ${known.length} filed engine gap(s))`);
-}
+else if (Number(m[2]) > Number(m[1])) problems.push(`${Number(m[2]) - Number(m[1])} failing`);
 if (pageErrors.length) problems.push(`${pageErrors.length} page error(s)`);
 
 if (problems.length) {

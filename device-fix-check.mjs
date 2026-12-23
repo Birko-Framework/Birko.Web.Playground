@@ -253,6 +253,37 @@ for (const m of urgency) {
   }
 }
 
+// ── 3b'''. Small status elements read like the badge of the same meaning; large areas stay calm (TASK-993) ──────
+// The user's decision (2026-12-23, option B of the preview): a negative b-stat delta chip is badge-sized, so it paints
+// the danger badge's pair; a large area (the stale banner, as for diff lines and row highlights) keeps the shared tint.
+const smallVsLarge = await page.evaluate(async () => {
+  const out = [];
+  for (const theme of ['light', 'dark', 'neon', 'finstat', 'inverse']) {
+    document.documentElement.setAttribute('data-theme', theme);
+    const host = document.createElement('div');
+    host.innerHTML = '<b-badge variant="danger">danger</b-badge><b-stat label="Errors" value="37" delta="+9" trend="up" sentiment="negative"></b-stat>'
+      + '<b-stale-banner message="offline"></b-stale-banner>'
+      + '<i data-probe="warning" style="background:var(--b-color-warning-light)"></i>';
+    document.body.appendChild(host);
+    await new Promise((r) => setTimeout(r, 80));
+    const badge = getComputedStyle(host.querySelector('b-badge').shadowRoot.querySelector('.badge'));
+    const chipEl = host.querySelector('b-stat').shadowRoot.querySelector('.negative');
+    const chip = chipEl ? getComputedStyle(chipEl) : null;
+    const bannerEl = host.querySelector('b-stale-banner').shadowRoot.querySelector('.stale-banner');
+    out.push({ theme, badge: [badge.color, badge.backgroundColor], chip: chip ? [chip.color, chip.backgroundColor] : null,
+      banner: bannerEl ? getComputedStyle(bannerEl).backgroundColor : null,
+      sharedWarning: getComputedStyle(host.querySelector('[data-probe="warning"]')).backgroundColor });
+    host.remove();
+  }
+  document.documentElement.setAttribute('data-theme', 'dark');
+  return out;
+});
+for (const m of smallVsLarge) {
+  check(`${m.theme}: a negative b-stat chip paints the danger badge's pair (${m.chip?.join(' on ') ?? 'no chip'}; badge ${m.badge.join(' on ')})`,
+    !!m.chip && m.chip[0] === m.badge[0] && m.chip[1] === m.badge[1]);
+  check(`${m.theme}: the stale banner keeps the shared warning tint (${m.banner}; shared ${m.sharedWarning})`, m.banner === m.sharedWarning);
+}
+
 // ── 3b''. b-sync-status's chips look like the badge of the same meaning, AA in every theme (TASK-994) ─────────
 // Reps measured the offline chip at 2.86:1: it painted the base --b-color-warning on its tint, a pair the token gate never
 // declares and 3b never rendered. The user's decision (option B): Offline = the warning badge, Syncing = the info badge,

@@ -64,6 +64,13 @@ jobs:
       # Measured safe for these components -- every harness below also passes against the minified
       # bundle, which is not obvious, since minifying renames classes and custom elements are
       # name-sensitive in places.
+      # esbuild strips types, so a harness calling a helper or a Birko.Web API wrongly bundles and runs green; the
+      # mismatch only shows to tsc (Birko TASK-1116: sync-interrupt-smoke passed `undefined` for a helper's `retries`).
+      # TypeScript is pinned to the version Birko.Web is checked with, and not saved: the Playground keeps two deps.
+      - name: Type-check the harnesses
+        working-directory: Birko/Consumers/Birko.Web.Playground
+        run: npx --yes -p typescript@5.6.3 tsc --noEmit -p tsconfig.json
+
       - name: Build (release)
         working-directory: Birko/Consumers/Birko.Web.Playground
         run: node build.js --release

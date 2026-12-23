@@ -191,7 +191,7 @@ void (async () => {
       const later = await s.enqueue('PUT', 'l-later', 'l1');
       const old = await s.enqueue('PUT', 'o', 'o1');
       await s.strand(live, 0, s.clock.t - 1000);   // another tab started it a second ago
-      await s.strand(old);                          // written by a version that kept no timestamp
+      await s.strand(old, 0);                       // written by a version that kept no timestamp
       const mgr = s.make();
       managers.push(mgr);
       await mgr.sync();

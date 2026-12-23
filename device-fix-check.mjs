@@ -284,6 +284,40 @@ for (const m of smallVsLarge) {
   check(`${m.theme}: the stale banner keeps the shared warning tint (${m.banner}; shared ${m.sharedWarning})`, m.banner === m.sharedWarning);
 }
 
+// ── 3b''''. Danger and warning markers carry a full-hue edge, and keep their size (TASK-1118) ──────────────────────
+// The user's decision (2026-12-23): a 1px ring in the theme's full hue, no glyph (the text names the state). Inset, so a
+// danger badge is exactly as tall as its neighbours. Checked against the theme's own --b-color-danger / -warning.
+const edges = await page.evaluate(async () => {
+  const out = [];
+  for (const theme of ['light', 'dark', 'neon', 'finstat', 'inverse']) {
+    document.documentElement.setAttribute('data-theme', theme);
+    const host = document.createElement('div');
+    host.innerHTML = '<b-badge variant="primary">p</b-badge><b-badge variant="danger">d</b-badge><b-badge variant="warning">w</b-badge>'
+      + '<b-stat label="E" value="1" delta="+1" trend="up" sentiment="negative"></b-stat>'
+      + '<i data-hue="danger" style="color:var(--b-color-danger)"></i><i data-hue="warning" style="color:var(--b-color-warning)"></i>';
+    document.body.appendChild(host);
+    await new Promise((r) => setTimeout(r, 80));
+    const inner = (sel) => host.querySelector(sel).shadowRoot.querySelector('.badge, .negative');
+    const hue = (v) => getComputedStyle(host.querySelector(`[data-hue="${v}"]`)).color;
+    const ring = (el) => getComputedStyle(el).boxShadow;
+    out.push({ theme, hue: { danger: hue('danger'), warning: hue('warning') },
+      danger: ring(inner('b-badge[variant="danger"]')), warning: ring(inner('b-badge[variant="warning"]')),
+      stat: ring(inner('b-stat')), primary: ring(inner('b-badge[variant="primary"]')),
+      hPrimary: inner('b-badge[variant="primary"]').getBoundingClientRect().height, hDanger: inner('b-badge[variant="danger"]').getBoundingClientRect().height });
+    host.remove();
+  }
+  document.documentElement.setAttribute('data-theme', 'dark');
+  return out;
+});
+const isRing = (shadow, colour) => shadow.includes(colour) && /0px 0px 0px 1px inset/.test(shadow);
+for (const m of edges) {
+  check(`${m.theme}: the danger badge has a 1px inset ring in the theme's danger hue (${m.danger}; hue ${m.hue.danger})`, isRing(m.danger, m.hue.danger));
+  check(`${m.theme}: the warning badge has a 1px inset ring in the theme's warning hue (${m.warning}; hue ${m.hue.warning})`, isRing(m.warning, m.hue.warning));
+  check(`${m.theme}: a negative b-stat chip has the danger ring (${m.stat})`, isRing(m.stat, m.hue.danger));
+  check(`${m.theme}: a primary badge has no ring (${m.primary}), and a danger badge is as tall as it (${m.hDanger} / ${m.hPrimary})`,
+    m.primary === 'none' && Math.abs(m.hDanger - m.hPrimary) < 0.01);
+}
+
 // ── 3b''. b-sync-status's chips look like the badge of the same meaning, AA in every theme (TASK-994) ─────────
 // Reps measured the offline chip at 2.86:1: it painted the base --b-color-warning on its tint, a pair the token gate never
 // declares and 3b never rendered. The user's decision (option B): Offline = the warning badge, Syncing = the info badge,

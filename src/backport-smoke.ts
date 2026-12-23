@@ -2,7 +2,7 @@
 // playground's headless verify (verify.mjs surfaces `[playground]` console logs + page errors).
 // This is how the framework's frontend backports are verified (no in-framework unit runner).
 import { BaseComponent } from 'birko-web-core';
-import { parseDecimal, getFormatter, getI18n, createWakeLockManager, createAudioCue, MirrorStore, readThrough, readWindowThrough, syncWindow, inWindow, createListMirror, readAllClassifiedThrough, peekList, define, registerServiceWorker, I18n, signal, setPersistPrefix, SyncManager, ActionQueue, Store, unwrapList, apiErrorMessage, appendQuery, ApiClient, DEFAULT_REQUEST_TIMEOUT_MS } from 'birko-web-core';
+import { getFormatter, getI18n, createWakeLockManager, createAudioCue, MirrorStore, readThrough, readWindowThrough, syncWindow, inWindow, createListMirror, readAllClassifiedThrough, peekList, define, registerServiceWorker, I18n, signal, setPersistPrefix, SyncManager, ActionQueue, appendQuery, ApiClient, DEFAULT_REQUEST_TIMEOUT_MS } from 'birko-web-core';
 import { BSyncStatus, type SyncSource } from 'birko-web-components/feedback';
 import { BTreeMenu, BRibbon, type RibbonTab } from 'birko-web-components/nav';
 import { BMarkdownEditor } from 'birko-web-components/inputs';
@@ -10,7 +10,6 @@ import { BPagination, BKanban, BDataTable, BChart, niceScale, tickIntervalsForHe
 import { confirm as dlgConfirm } from 'birko-web-components/dialogs';
 import { BCard, BChat } from 'birko-web-components/layout';
 import { BMobileAppShell, BAppShell, BasePage, BUILTIN_THEMES, themeBootScript, activeSurface, type Surface } from 'birko-web-shell';
-import { getVisibleOptions, hasPermission, resolveModuleFromHash, createEntitySearchProvider } from 'birko-web-shell';
 
 void (async () => {
   const results: string[] = [];
@@ -672,21 +671,8 @@ void (async () => {
 
     // ── Test-gap coverage (CR-M259/M263/M266) — highest-risk pure functions the findings name ──
 
-    // CR-M263 (Web.Core) — unwrapList / apiErrorMessage / I18n resolution + plural
-    const resp = <D>(data: D) => ({ ok: true, status: 200, data }) as Parameters<typeof unwrapList>[0];
-    check('M263 unwrapList raw array', unwrapList(resp([1, 2, 3])).length === 3);
-    check('M263 unwrapList paged envelope', unwrapList(resp({ items: [1, 2], totalCount: 2, page: 1, pageSize: 10 })).length === 2);
-    check('M263 unwrapList keyed override', unwrapList(resp({ results: [1] }), 'results').length === 1);
-    check('M263 unwrapList null → []', unwrapList(resp(null)).length === 0);
-    check('M263 apiErrorMessage ProblemDetails detail>title', apiErrorMessage({ title: 'T', detail: 'D' }) === 'D');
-    check('M263 apiErrorMessage error.message', apiErrorMessage({ error: { message: 'boom' } }) === 'boom');
-    check('M263 apiErrorMessage plain string', apiErrorMessage('oops') === 'oops');
-    check('M263 apiErrorMessage fallback', apiErrorMessage(null, 'fb') === 'fb');
-    const i18nP = new I18n({ defaultLocale: 'en' });
-    i18nP.addMessages('en', { items: { one: '{count} item', other: '{count} items' } });
-    check('M263 i18n plural one', i18nP.t('items', { count: 1 }) === '1 item');
-    check('M263 i18n plural other', i18nP.t('items', { count: 5 }) === '5 items');
-    check('M263 i18n missing key falls back to key', i18nP.t('nope.missing') === 'nope.missing');
+    // CR-M263 unwrapList / apiErrorMessage / I18n plural: moved to Birko.Web.Core (http/http-utils.test.ts,
+    // i18n/i18n.test.ts), run by `npm test` there (TASK-052).
 
     // CR-M259 (Web.Components) — BMarkdownEditor.renderMarkdown + b-pagination page-number logic
     check('M259 renderMarkdown heading', BMarkdownEditor.renderMarkdown('# Title').includes('<h1>Title</h1>'));
@@ -748,49 +734,8 @@ void (async () => {
     // Cancel resolves the helper; race a timeout so a wiring change can never hang the harness.
     await Promise.race([helperPromise, new Promise((r) => setTimeout(r, 500))]);
 
-    // CR-M266 (Web.Shell) — permissions wildcard + module hash resolution
-    const modWild = { id: 'a', label: 'A', icon: '', order: 0, permissions: ['*'],
-      options: [{ id: 'o1', label: 'O1', route: '/a/o1' }, { id: 'o2', label: 'O2', route: '/a/o2', permission: 'a.secret' }] };
-    const modLimited = { ...modWild, permissions: ['a.read'] };
-    check('M266 getVisibleOptions wildcard returns all', getVisibleOptions(modWild).length === 2);
-    check('M266 getVisibleOptions filters unpermitted option', getVisibleOptions(modLimited).length === 1);
-    const shellStore = new Store({ modules: [modWild], activeModuleId: 'a', activeOptionId: null });
-    check('M266 hasPermission wildcard grants any', hasPermission(shellStore, 'anything'));
-
-    // TASK-140 (Web.Shell) — resolveModuleFromHash reads the DECLARED option routes in store.modules. It used to split
-    // the hash by position and write parts[0] unconditionally, so /settings set activeModuleId='settings' (no such
-    // module). The first two checks are back-compat (pass either way); the rest fail on the positional resolver.
-    const opt = (id: string, route: string) => ({ id, label: id, route });
-    const routeStore = new Store({
-      modules: [
-        { id: 'inventory', label: 'Inventory', icon: '', order: 0, permissions: ['*'],
-          options: [opt('stock', '/inventory/stock'), opt('archive', '/inventory/stock/archive')] },
-        { id: 'crm', label: 'CRM', icon: '', order: 1, permissions: ['*'], options: [opt('leads', '/sales/leads')] },
-      ],
-      activeModuleId: null as string | null, activeOptionId: null as string | null,
-    });
-    const conv = resolveModuleFromHash(routeStore, '/inventory/stock/42');
-    check('M266 resolveModuleFromHash parses module/option/entity (back-compat)',
-      conv.moduleId === 'inventory' && conv.optionId === 'stock' && conv.entityId === '42');
-    check('M266 resolveModuleFromHash updates store (back-compat)',
-      routeStore.get('activeModuleId') === 'inventory' && routeStore.get('activeOptionId') === 'stock');
-    const unmatched = resolveModuleFromHash(routeStore, '/settings');
-    check(`TASK-140 unmatched /settings is unresolved, store cleared (resolved=${unmatched.resolved}, activeModuleId=${routeStore.get('activeModuleId')})`,
-      !unmatched.resolved && unmatched.moduleId === '' && routeStore.get('activeModuleId') === null && routeStore.get('activeOptionId') === null);
-    const declared = resolveModuleFromHash(routeStore, '/sales/leads/7');
-    check(`TASK-140 non-conventional declared route resolves to its module (got ${declared.moduleId}/${declared.optionId}/${declared.entityId})`,
-      declared.moduleId === 'crm' && declared.optionId === 'leads' && declared.entityId === '7' && routeStore.get('activeModuleId') === 'crm');
-    const longest = resolveModuleFromHash(routeStore, '/inventory/stock/archive');
-    check(`TASK-140 longest declared route wins (got option ${longest.optionId}, entity ${longest.entityId})`,
-      longest.optionId === 'archive' && longest.entityId === undefined);
-    const withQuery = resolveModuleFromHash(routeStore, '/inventory/stock?tab=2');
-    check(`TASK-140 query string is not part of the option (got ${withQuery.optionId})`, withQuery.optionId === 'stock');
-    const moduleOnly = resolveModuleFromHash(routeStore, '/inventory');
-    check('TASK-140 bare module id resolves the module with no option (back-compat)',
-      moduleOnly.moduleId === 'inventory' && routeStore.get('activeOptionId') === null);
-    const noModules = new Store({ modules: [], activeModuleId: 'stale' as string | null, activeOptionId: null as string | null });
-    check('TASK-140 nothing loaded yet resolves nothing and clears the stale id',
-      !resolveModuleFromHash(noModules, '/inventory/stock').resolved && noModules.get('activeModuleId') === null);
+    // CR-M266 / TASK-140 permissions and route resolution: moved to Birko.Web.Shell (modules/permissions.test.ts,
+    // modules/route-builder.test.ts), run by `npm test` there (TASK-052).
 
     // TASK-543 (Web.Components) — b-code-block re-renders when its light-DOM text changes. A parent's morph keeps the
     // element (attributes unchanged) and swaps only the text node; render() ran on attribute changes only, so the block
@@ -866,324 +811,10 @@ void (async () => {
     check('CR-L392 card-move implicit index reports true landing position', moveToIndex === 1);
     kanban.remove();
 
-    // CR-L395 (Web.Core) — ApiClient token-refresh retry: onUnauthorized fires only on an explicit
-    // 401, NOT when the post-refresh retry hits a network error (refresh succeeded → transient blip,
-    // logging out would be wrong).
-    const realFetch = globalThis.fetch;
-    try {
-      // (a) 401 → refresh succeeds → retry throws (network) → NO logout, status 0.
-      let unauthorizedA = false;
-      let callA = 0;
-      globalThis.fetch = (async () => {
-        callA += 1;
-        if (callA === 1) return new Response('', { status: 401 });
-        throw new TypeError('network down');
-      }) as typeof fetch;
-      const clientA = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        getToken: () => 'stale',
-        onRefreshToken: async () => 'fresh',
-        onUnauthorized: () => { unauthorizedA = true; },
-      });
-      const respA = await clientA.get('items');
-      check('CR-L395 retry network error does not trigger onUnauthorized', !unauthorizedA && respA.status === 0);
+    // CR-L395 refresh retry, CR-L398 entity search, TASK-493 getHeaders / patch(): moved to Birko.Web
+    // (Core http/api-client.test.ts, Shell commands/entity-search-provider.test.ts), run by `npm test` (TASK-052).
 
-      // (b) 401 → refresh succeeds → retry still 401 (token rejected) → logout fires.
-      let unauthorizedB = false;
-      globalThis.fetch = (async () => new Response('', { status: 401 })) as typeof fetch;
-      const clientB = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        getToken: () => 'stale',
-        onRefreshToken: async () => 'fresh',
-        onUnauthorized: () => { unauthorizedB = true; },
-      });
-      await clientB.get('items');
-      check('CR-L395 explicit 401 after refresh triggers onUnauthorized', unauthorizedB);
-
-      // CR-L398 (Web.Shell) — entity-search provider tolerates an ok response with a null/non-array
-      // body (returns [] instead of throwing on resp.data.map).
-      globalThis.fetch = (async () =>
-        new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
-      const searchClient = new ApiClient({ baseUrl: 'https://smoke.test' });
-      const provider = createEntitySearchProvider({
-        moduleId: 'widgets', moduleLabel: 'Widgets', icon: '', apiClient: searchClient,
-      });
-      let searchResult: unknown[] | 'threw';
-      try {
-        searchResult = await provider.search('ab');
-      } catch {
-        searchResult = 'threw';
-      }
-      check('CR-L398 entity-search null body returns [] (no throw)',
-        Array.isArray(searchResult) && searchResult.length === 0);
-
-      // TASK-493 (Web.Core) — `getHeaders` and `patch()`. The hook exists so a same-origin BFF can send
-      // `X-CSRF-TOKEN` on every request without dropping ApiClient for a hand-rolled fetch (which would
-      // lose the timeout, offline queue and refresh handling — FlowerFurStudio TASK-067). `patch()` was
-      // simply absent.
-      const seen: { method: string; headers: Headers; body: string | null }[] = [];
-      const recordFetch = (make: () => Response) => {
-        globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
-          seen.push({
-            method: init?.method ?? 'GET',
-            headers: new Headers(init?.headers),
-            body: (init?.body as string | undefined) ?? null,
-          });
-          return make();
-        }) as typeof fetch;
-      };
-      const okJson = () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
-
-      // (a) A sync getHeaders hook reaches a GET.
-      seen.length = 0;
-      recordFetch(okJson);
-      const withHeaders = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        getHeaders: () => ({ 'X-CSRF-TOKEN': 'abc' }),
-      });
-      await withHeaders.get('items');
-      check('TASK-493 getHeaders: a custom header is sent on a GET',
-        seen[0]?.headers.get('X-CSRF-TOKEN') === 'abc');
-
-      // (b) It reaches the post-refresh RETRY too (the retry reuses the header bag the hook filled).
-      seen.length = 0;
-      let refreshCall = 0;
-      globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
-        seen.push({ method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: null });
-        refreshCall += 1;
-        return refreshCall === 1 ? new Response('', { status: 401 }) : okJson();
-      }) as typeof fetch;
-      const retryHeaders = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        getToken: () => 'stale',
-        onRefreshToken: async () => 'fresh',
-        getHeaders: () => ({ 'X-CSRF-TOKEN': 'retry-abc' }),
-      });
-      await retryHeaders.get('items');
-      check('TASK-493 getHeaders: sent on the first attempt', seen[0]?.headers.get('X-CSRF-TOKEN') === 'retry-abc');
-      check('TASK-493 getHeaders: sent on the retry after a token refresh', seen[1]?.headers.get('X-CSRF-TOKEN') === 'retry-abc');
-
-      // (c) Async hook — a consumer that must fetch its token lazily.
-      seen.length = 0;
-      recordFetch(okJson);
-      const lazy = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        getHeaders: async () => ({ 'X-CSRF-TOKEN': 'lazy' }),
-      });
-      await lazy.get('items');
-      check('TASK-493 getHeaders: an async hook is awaited before the fetch',
-        seen[0]?.headers.get('X-CSRF-TOKEN') === 'lazy');
-
-      // (d) Precedence: the hook cannot clobber the framework's own auth/tenant headers.
-      seen.length = 0;
-      recordFetch(okJson);
-      const precedence = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        getToken: () => 'real',
-        getTenant: () => 'tenant-1',
-        getHeaders: () => ({ Authorization: 'Bearer bogus', 'X-Tenant-Id': 'evil' }),
-      });
-      await precedence.get('items');
-      check('TASK-493 getHeaders: cannot override Authorization',
-        seen[0]?.headers.get('Authorization') === 'Bearer real');
-      check('TASK-493 getHeaders: cannot override X-Tenant-Id',
-        seen[0]?.headers.get('X-Tenant-Id') === 'tenant-1');
-
-      // (e) patch() issues PATCH with the JSON body, and is queueable like put().
-      seen.length = 0;
-      recordFetch(okJson);
-      const patcher = new ApiClient({ baseUrl: 'https://smoke.test' });
-      await patcher.patch('items/7', { name: 'x' });
-      check('TASK-493 patch(): issues a PATCH request', seen[0]?.method === 'PATCH');
-      check('TASK-493 patch(): sends the JSON body with Content-Type',
-        seen[0]?.headers.get('Content-Type') === 'application/json' && seen[0]?.body === '{"name":"x"}');
-
-      let queuedMethod = '';
-      globalThis.fetch = (async () => { throw new TypeError('offline'); }) as typeof fetch;
-      const patchWriter = new ApiClient({
-        baseUrl: 'https://smoke.test',
-        onQueueAction: async (method) => { queuedMethod = method; return 'q1'; },
-      });
-      const queuedPatch = await patchWriter.patch('items/7', { name: 'x' }, { moduleId: 'm', description: 'd' });
-      check('TASK-493 patch(): a failed PATCH is queued for retry, not lost',
-        queuedPatch.queued === true && queuedMethod === 'PATCH');
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-
-    // TASK-508 (Web.Core) — `postForm`, the multipart upload (Symbio TASK-839's product photos). It has to live on
-    // ApiClient rather than in the consumer because of the shared `_refreshPromise`: refresh tokens rotate, so a
-    // second, independent refresh flow redeems a token the first already spent and `onUnauthorized` logs the user
-    // out. Every await below is bounded — two of the checks are about a request that must NOT settle yet.
-    {
-      const realFetch5 = globalThis.fetch;
-      const realSetTimeout = globalThis.setTimeout;
-      const PENDING = Symbol('pending');
-      const settleWithin = async <R>(p: Promise<R>, ms: number): Promise<R | typeof PENDING> =>
-        Promise.race([p, new Promise<typeof PENDING>((r) => realSetTimeout(() => r(PENDING), ms))]);
-      const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
-      const neverAnswers = ((_u: unknown, init?: RequestInit) => new Promise((_res, rej) => {
-        const signal = init?.signal;
-        if (!signal) return;
-        if (signal.aborted) rej(abortError());
-        else signal.addEventListener('abort', () => rej(abortError()));
-      })) as typeof fetch;
-      const okJson = () => new Response('{"id":1}', { status: 200, headers: { 'Content-Type': 'application/json' } });
-      const sent: { url: string; method: string; headers: Headers; body: unknown }[] = [];
-      const record = (answer: (auth: string | null) => Response) => {
-        globalThis.fetch = (async (u: unknown, init?: RequestInit) => {
-          const headers = new Headers(init?.headers);
-          sent.push({ url: String(u), method: init?.method ?? 'GET', headers, body: init?.body });
-          return answer(headers.get('Authorization'));
-        }) as typeof fetch;
-      };
-      const makeForm = () => {
-        const f = new FormData();
-        f.append('file', new File(['png-bytes'], 'photo.png', { type: 'image/png' }));
-        f.append('altText', 'Front view');
-        return f;
-      };
-
-      try {
-        // (a) Headers: no Content-Type from the client, and the framework's own headers all present.
-        sent.length = 0;
-        record(okJson);
-        const uploader = new ApiClient({
-          baseUrl: 'https://smoke.test',
-          getToken: () => 'tok',
-          getTenant: () => 'tenant-1',
-          getHeaders: () => ({ 'Accept-Language': 'sk' }),
-        });
-        const form = makeForm();
-        const rUp = await settleWithin(uploader.postForm<{ id: number }>('products/9/images/upload', form), 1500);
-        check('TASK-508 postForm: POSTs the FormData itself as the body',
-          sent[0]?.method === 'POST' && sent[0]?.body === form && sent[0]?.url === 'https://smoke.test/products/9/images/upload');
-        check('TASK-508 postForm: sets NO Content-Type, so the browser can add the boundary',
-          sent.length === 1 && !sent[0].headers.has('Content-Type'));
-        // The half a mock cannot see on its own: what the browser then puts on the wire. A Request built from
-        // the same init is what fetch builds, so this is where a stray 'multipart/form-data' with no boundary
-        // (or a leftover 'application/json') would show.
-        const wire = new Request('https://smoke.test/x', { method: 'POST', body: form, headers: sent[0]?.headers });
-        check('...and the browser then sends multipart/form-data WITH a boundary',
-          /^multipart\/form-data; boundary=/.test(wire.headers.get('Content-Type') ?? ''));
-        check('TASK-508 postForm: Authorization, X-Tenant-Id and getHeaders all apply',
-          sent[0]?.headers.get('Authorization') === 'Bearer tok'
-          && sent[0]?.headers.get('X-Tenant-Id') === 'tenant-1'
-          && sent[0]?.headers.get('Accept-Language') === 'sk');
-        check('TASK-508 postForm: parses the JSON response like any other call',
-          rUp !== PENDING && rUp.ok && rUp.data?.id === 1 && rUp.queued === undefined);
-
-        // (b) 401 → one refresh → the retry resends the SAME FormData with the new token.
-        sent.length = 0;
-        let refreshes = 0;
-        record((auth) => (auth === 'Bearer fresh' ? okJson() : new Response('', { status: 401 })));
-        let loggedOut = false;
-        const retrier = new ApiClient({
-          baseUrl: 'https://smoke.test',
-          getToken: () => 'stale',
-          onRefreshToken: async () => { refreshes += 1; return 'fresh'; },
-          onUnauthorized: () => { loggedOut = true; },
-        });
-        const retryForm = makeForm();
-        const rRetry = await settleWithin(retrier.postForm('products/9/images/upload', retryForm), 1500);
-        check('TASK-508 postForm: a 401 refreshes exactly once', refreshes === 1);
-        check('TASK-508 postForm: the retry resends the same FormData with the new token',
-          sent.length === 2 && sent[1].body === retryForm && sent[1].headers.get('Authorization') === 'Bearer fresh'
-          && !sent[1].headers.has('Content-Type'));
-        check('...and succeeds without logging the user out',
-          rRetry !== PENDING && rRetry.ok && !loggedOut);
-
-        // (c) The reason postForm is in the framework: an upload and a GET that both hit 401 at once must share
-        // ONE refresh. Two refreshes redeem the same rotating token; the second fails and logs the user out.
-        // The refresh is held open, so both 401s are guaranteed to arrive while it is in flight.
-        sent.length = 0;
-        let sharedRefreshes = 0;
-        let spent = false;
-        let concurrentLogout = false;
-        record((auth) => (auth === 'Bearer fresh' ? okJson() : new Response('', { status: 401 })));
-        const shared = new ApiClient({
-          baseUrl: 'https://smoke.test',
-          getToken: () => 'stale',
-          // Models rotation: the first redemption succeeds, any later one is refused.
-          onRefreshToken: async () => {
-            sharedRefreshes += 1;
-            await new Promise((r) => realSetTimeout(r, 40));
-            if (spent) return null;
-            spent = true;
-            return 'fresh';
-          },
-          onUnauthorized: () => { concurrentLogout = true; },
-        });
-        const both = await settleWithin(
-          Promise.all([shared.postForm('products/9/images/upload', makeForm()), shared.get('products/9/images')]),
-          1500,
-        );
-        check('TASK-508 postForm: a concurrent 401 on an upload and a GET share ONE onRefreshToken call',
-          sharedRefreshes === 1);
-        check('...so both retries succeed and nobody is logged out',
-          both !== PENDING && both[0].ok && both[1].ok && !concurrentLogout);
-
-        // (d) Per-call timeout. It must win in BOTH directions over the client's own timeout: shorter aborts
-        // into the status-0 envelope, longer keeps an upload alive past a short client default.
-        globalThis.fetch = neverAnswers;
-        const defaultClient = new ApiClient({ baseUrl: 'https://smoke.test' });
-        const rShort = await settleWithin(defaultClient.postForm('up', makeForm(), { timeoutMs: 60 }), 1500);
-        check('TASK-508 postForm: the per-call timeout aborts into { ok: false, status: 0 }',
-          rShort !== PENDING && rShort.ok === false && rShort.status === 0);
-
-        const shortClient = new ApiClient({ baseUrl: 'https://smoke.test', timeoutMs: 60 });
-        const rLong = await settleWithin(shortClient.postForm('up', makeForm(), { timeoutMs: 5_000 }), 400);
-        check('TASK-508 postForm: a LONGER per-call timeout outlives the client timeout', rLong === PENDING);
-        const rClient = await settleWithin(shortClient.postForm('up', makeForm()), 1500);
-        check('TASK-508 postForm: without opts the client timeout applies',
-          rClient !== PENDING && rClient.status === 0);
-        const rGet = await settleWithin(shortClient.get('items'), 1500);
-        check('TASK-508 postForm: other calls keep the client timeout', rGet !== PENDING && rGet.status === 0);
-        const rOff = await settleWithin(shortClient.postForm('up', makeForm(), { timeoutMs: 0 }), 300);
-        check('TASK-508 postForm: timeoutMs 0 disables the timer for that call', rOff === PENDING);
-
-        // The client-level DEFAULT (20 s) is too long to wait out, so read the timer that was armed instead.
-        const delays: number[] = [];
-        globalThis.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => {
-          delays.push(ms ?? 0);
-          return realSetTimeout(fn, ms, ...rest);
-        }) as typeof setTimeout;
-        record(okJson);
-        await settleWithin(defaultClient.postForm('up', makeForm()), 1500);
-        const defaultArmed = delays.includes(DEFAULT_REQUEST_TIMEOUT_MS);
-        delays.length = 0;
-        await settleWithin(defaultClient.postForm('up', makeForm(), { timeoutMs: 120_000 }), 1500);
-        const overrideArmed = delays.includes(120_000) && !delays.includes(DEFAULT_REQUEST_TIMEOUT_MS);
-        globalThis.setTimeout = realSetTimeout;
-        check('TASK-508 postForm: with no timeout anywhere, DEFAULT_REQUEST_TIMEOUT_MS is armed', defaultArmed);
-        check('TASK-508 postForm: opts.timeoutMs replaces the default timer', overrideArmed);
-
-        // (e) Never queued: not on a network error, not when the browser says it is offline.
-        let queueCalls = 0;
-        const queuer = new ApiClient({
-          baseUrl: 'https://smoke.test',
-          onQueueAction: async () => { queueCalls += 1; return 'q'; },
-        });
-        globalThis.fetch = (async () => { throw new TypeError('network down'); }) as typeof fetch;
-        const rNet = await settleWithin(queuer.postForm('up', makeForm()), 1500);
-        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
-        let rOffline: Awaited<ReturnType<typeof queuer.postForm>> | typeof PENDING;
-        try {
-          rOffline = await settleWithin(queuer.postForm('up', makeForm()), 1500);
-        } finally {
-          delete (navigator as unknown as { onLine?: boolean }).onLine;
-        }
-        check('TASK-508 postForm: onQueueAction is never called, online or offline', queueCalls === 0);
-        check('...and a failed upload is the plain status-0 envelope, never `queued`',
-          rNet !== PENDING && rNet.ok === false && rNet.status === 0 && !rNet.queued
-          && rOffline !== PENDING && rOffline.ok === false && rOffline.status === 0 && !rOffline.queued);
-        check('...(the navigator.onLine stub was removed again)',
-          Object.getOwnPropertyDescriptor(navigator, 'onLine') === undefined);
-      } finally {
-        globalThis.fetch = realFetch5;
-        globalThis.setTimeout = realSetTimeout;
-      }
-    }
+    // TASK-508 postForm: moved to Birko.Web.Core (http/api-client.test.ts), run by `npm test` there (TASK-052).
 
     // ── Prompt 1 (Web.Components) — b-pagination click wiring ──────────────────
     // Regression: onUpdated wired clicks via btn.querySelector('button'), but b-button renders its
@@ -1888,13 +1519,7 @@ void (async () => {
       check('min/max/step are NOT forwarded to a text input that would ignore them',
         !inner(dSup)?.hasAttribute('min') && !inner(dSup)?.hasAttribute('max') && !inner(dSup)?.hasAttribute('step'));
 
-      // Parsing: both separators, and stricter than parseFloat.
-      check('parseDecimal accepts a comma', parseDecimal('81,8') === 81.8);
-      check('parseDecimal accepts a period', parseDecimal('81.8') === 81.8);
-      check('parseDecimal rejects trailing junk (parseFloat would return 12)', parseDecimal('12abc') === null);
-      check('parseDecimal rejects two separators', parseDecimal('1.2.3') === null);
-      check('parseDecimal rejects a lone separator', parseDecimal(',') === null);
-      check('parseDecimal treats blank as null, not 0', parseDecimal('   ') === null);
+      // parseDecimal's own parsing: moved to Birko.Web.Core (i18n/i18n.test.ts), run by `npm test` there (TASK-052).
 
       const numeric = mk('type="decimal"');
       await new Promise((r) => setTimeout(r, 0));

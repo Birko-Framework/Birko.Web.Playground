@@ -5,6 +5,10 @@
 // for good on focus, has a visible stop/start control and never starts under prefers-reduced-motion.
 import 'birko-web-components/layout';
 
+// An arrow at its end is aria-disabled, not disabled: a disabled button loses focus, so the press that reached the
+// first or last slide dropped focus to the page (TASK-1115).
+const atEndOf = (b: Element) => b.getAttribute('aria-disabled') === 'true';
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (cond: () => boolean, ms = 3000) => {
   const deadline = Date.now() + ms;
@@ -67,7 +71,7 @@ void (async () => {
     // ── three slides: arrows, dots, inert ──
     p = await mount('label="Hero"', 3);
     check(`three slides: two arrows and three dots (${p.dots().length})`, !!p.prevBtn() && !!p.nextBtn() && p.dots().length === 3);
-    check('at the start: previous disabled, next enabled', p.prevBtn()!.disabled && !p.nextBtn()!.disabled);
+    check('at the start: previous disabled, next enabled', atEndOf(p.prevBtn()!) && !atEndOf(p.nextBtn()!));
     check(`only the visible slide is reachable (${inertMap(p.slides)})`, inertMap(p.slides) === 'vii');
     p.nextBtn()!.click();
     check(`next: index 1 at once (${p.el.index}), one slide-change ${JSON.stringify(p.events)}`, p.el.index === 1 && p.events.join() === '1');
@@ -78,7 +82,7 @@ void (async () => {
     await sleep(250);
     check(`the settled scroll does not re-emit ${JSON.stringify(p.events)}`, p.events.join() === '1');
     p.nextBtn()!.click();
-    check('at the end: next disabled', p.el.index === 2 && p.nextBtn()!.disabled);
+    check('at the end: next disabled', p.el.index === 2 && atEndOf(p.nextBtn()!));
     p.el.next();
     check('next() at the end without loop stays', p.el.index === 2);
     p.dots()[0].click();
@@ -137,7 +141,7 @@ void (async () => {
 
     // ── loop ──
     p = await mount('loop', 3);
-    check('loop: previous is enabled at the start', !p.prevBtn()!.disabled);
+    check('loop: previous is enabled at the start', !atEndOf(p.prevBtn()!));
     p.prevBtn()!.click();
     check(`loop: previous from the first goes to the last (${p.el.index})`, p.el.index === 2);
     p.nextBtn()!.click();
@@ -280,7 +284,7 @@ void (async () => {
         b.dots()[1].getAttribute('aria-current') === 'true');
       b.nextBtn()!.click();
       b.nextBtn()!.click();
-      check(`step=page: the last step ends on the last full view, not past it (${b.el.index})`, b.el.index === 7 && b.nextBtn()!.disabled);
+      check(`step=page: the last step ends on the last full view, not past it (${b.el.index})`, b.el.index === 7 && atEndOf(b.nextBtn()!));
       check(`…and its dot is current (${b.dots().map((d) => d.getAttribute('aria-current')).join()})`, b.dots()[3].getAttribute('aria-current') === 'true');
       check(`…with every slide of the last view reachable (${inertMap(b.slides)})`, inertMap(b.slides) === 'iiiiiiivvv');
       b.prevBtn()!.click();

@@ -5,6 +5,10 @@
 // shows dots instead of thumbnails. Scrolling is b-carousel's SlideTrack, so drag is covered there.
 import 'birko-web-components/layout';
 
+// An arrow at its end is aria-disabled, not disabled: a disabled button loses focus, so the press that reached the
+// first or last slide dropped focus to the page (TASK-1115).
+const atEndOf = (b: Element) => b.getAttribute('aria-disabled') === 'true';
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (cond: () => boolean, ms = 3000) => {
   const deadline = Date.now() + ms;
@@ -95,7 +99,7 @@ void (async () => {
     check(`a thumbnail shows its image (index ${p.el.index}) ${JSON.stringify(p.events)}`, p.el.index === 2 && p.events.join() === 'image-change:2');
     check('…and scrolls to it', await waitFor(() => p.aligned(2)));
     check(`…announced ("${p.said.at(-1)}")`, p.said.at(-1) === 'Image 3 of 3: Image 3');
-    check('at the end: next disabled', p.next()!.disabled && !p.prev()!.disabled);
+    check('at the end: next disabled', atEndOf(p.next()!) && !atEndOf(p.prev()!));
     p.prev()!.click();
     check(`previous (${p.el.index})`, p.el.index === 1 && p.thumbs()[1].getAttribute('aria-current') === 'true');
     p.el.show(0);
@@ -219,7 +223,7 @@ void (async () => {
         strip().scrollWidth > strip().clientWidth && !sPrev().hidden && !sNext().hidden);
       check(`named "${sPrev().getAttribute('aria-label')}" / "${sNext().getAttribute('aria-label')}"`,
         sPrev().getAttribute('aria-label') === 'Previous photos' && sNext().getAttribute('aria-label') === 'Next photos');
-      check('at the start: previous disabled, next enabled', sPrev().disabled && !sNext().disabled);
+      check('at the start: previous disabled, next enabled', atEndOf(sPrev()) && !atEndOf(sNext()));
       const r = (b: HTMLElement) => b.getBoundingClientRect();
       check('the buttons sit beside the strip, covering no thumbnail',
         r(sPrev()).right <= r(strip()).left + 0.5 && r(sNext()).left >= r(strip()).right - 0.5);
@@ -228,11 +232,11 @@ void (async () => {
       check(`next scrolls the strip by about its width (${strip().scrollLeft.toFixed(0)} of ${strip().clientWidth})`,
         await waitFor(() => strip().scrollLeft > strip().clientWidth * 0.5));
       check(`…and does not change the image (${p.el.index})`, p.el.index === before);
-      check('…previous is enabled once scrolled', await waitFor(() => !sPrev().disabled));
-      for (let i = 0; i < 6 && !sNext().disabled; i++) { sNext().click(); await sleep(400); }
-      check(`at the end: next disabled (${strip().scrollLeft.toFixed(0)} / ${strip().scrollWidth - strip().clientWidth})`, await waitFor(() => sNext().disabled && !sPrev().disabled));
+      check('…previous is enabled once scrolled', await waitFor(() => !atEndOf(sPrev())));
+      for (let i = 0; i < 6 && !atEndOf(sNext()); i++) { sNext().click(); await sleep(400); }
+      check(`at the end: next disabled (${strip().scrollLeft.toFixed(0)} / ${strip().scrollWidth - strip().clientWidth})`, await waitFor(() => atEndOf(sNext()) && !atEndOf(sPrev())));
       strip().scrollLeft = 0;
-      check('a swipe or trackpad back to the start disables previous again', await waitFor(() => sPrev().disabled && !sNext().disabled));
+      check('a swipe or trackpad back to the start disables previous again', await waitFor(() => atEndOf(sPrev()) && !atEndOf(sNext())));
       host.style.width = '120rem';
       check('a container wide enough for every thumbnail hides the buttons', await waitFor(() => sPrev().hidden && sNext().hidden));
       host.style.width = '36rem';

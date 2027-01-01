@@ -709,6 +709,8 @@ const CATALOGUE: ComponentDef[] = [
     note: 'Decimal step anchored at min; typed text snaps on blur / Enter; arrow keys, PageUp/PageDown, Home/End (TASK-548).' },
   // TASK-579 — whole-star rating: native radios behind the stars; readonly is an image with no tab stop.
   { tag: 'b-rating', label: 'Rating', category: 'inputs', attrs: { label: 'Your rating', name: 'stars', value: '3' }, controls: [RATING_MAX, SIZE, DISABLED] },
+  // Framework TASK-1175 — allow-clear: a click on the current star clears the rating (for Latent); the keys never clear.
+  { tag: 'b-rating', label: 'Rating — click the current star to clear', category: 'inputs', attrs: { label: 'Rating (allow-clear)', name: 'clearable', value: '3', 'allow-clear': '' }, controls: [RATING_MAX, DISABLED] },
   // TASK-592 — the same input with a consumer's icon in the `icon` slot; the component still paints it.
   { tag: 'b-rating', label: 'Rating — custom icon (heart)', category: 'inputs', attrs: { label: 'How much do you like it?', name: 'hearts', value: '4' }, controls: [RATING_MAX, SIZE, DISABLED],
     render: () => '<svg slot="icon" viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6c-2.5 4.6-9.5 9-9.5 9z"/></svg>' },

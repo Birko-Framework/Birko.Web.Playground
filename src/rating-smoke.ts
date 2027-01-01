@@ -250,6 +250,30 @@ void (async () => {
       check(`an icon with only width/height keeps its coordinate system (viewBox "${circles[0].getAttribute('viewBox')}")`,
         circles[0].getAttribute('viewBox') === '0 0 10 10');
 
+      // Framework TASK-1175 (for Latent): allow-clear makes a click on the current star clear the rating; the keys never do.
+      const clr = await mount('<b-rating name="c" value="3" allow-clear></b-rating>');
+      const clrEvents: string[] = [];
+      clr.addEventListener('change', (e) => clrEvents.push(JSON.stringify((e as CustomEvent).detail)));
+      stars(clr)[2].click(); // the current (3rd) star's label
+      await sleep(20);
+      check(`allow-clear: clicking the current star clears it (value "${clr.value}", filled ${stars(clr).filter((s) => s.classList.contains('filled')).length}, checked ${radios(clr).filter((r) => r.checked).length})`,
+        clr.value === '' && stars(clr).every((s) => !s.classList.contains('filled')) && radios(clr).every((r) => !r.checked));
+      check(`allow-clear: the clear fires one change with an empty value (${clrEvents.join(' ')})`,
+        clrEvents.length === 1 && clrEvents[0] === '{"name":"c","value":""}');
+      stars(clr)[1].click();
+      await sleep(20);
+      check(`allow-clear: another star still picks ("${clr.value}")`, clr.value === '2');
+      radios(clr)[1].click(); // what Space on the focused, checked radio does: a click on the radio, not its label
+      await sleep(20);
+      check(`allow-clear: a click on the checked radio itself (the Space key) does not clear ("${clr.value}")`, clr.value === '2');
+      const noClr = await mount('<b-rating value="3"></b-rating>');
+      let noClrEvents = 0;
+      noClr.addEventListener('change', () => noClrEvents++);
+      stars(noClr)[2].click();
+      await sleep(20);
+      check(`without allow-clear, clicking the current star changes nothing ("${noClr.value}", ${noClrEvents} events)`,
+        noClr.value === '3' && noClrEvents === 0);
+
       const ro = await mount(`<b-rating value="3" readonly>${HOSTILE_HEART}</b-rating>`);
       check('read-only uses the slotted icon too', [...ro.shadowRoot!.querySelectorAll('.star svg path')].every((p) => p.getAttribute('d')?.startsWith('M12 21')));
       const nonSvg = await mount('<b-rating value="1"><span slot="icon">♥</span></b-rating>');
